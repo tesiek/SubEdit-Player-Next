@@ -119,6 +119,7 @@ public sealed class PortableSettingsStoreTests : IDisposable
               "InformationOsd": { "DisplayDurationSeconds": -1 },
               "Playback": {
                 "VideoDecodingMode": 999,
+                "MpvGpuProfile": 999,
                 "RecentVideoPaths": [" ", "first.mkv", "FIRST.MKV", "second.mkv", "third.mkv", "fourth.mkv", "fifth.mkv", "sixth.mkv"],
                 "RecentSubtitlePaths": null
               }
@@ -137,8 +138,23 @@ public sealed class PortableSettingsStoreTests : IDisposable
         Assert.Equal(80d, loaded.Editing.ReactionSeconds);
         Assert.Equal(0d, loaded.InformationOsd.DisplayDurationSeconds);
         Assert.Equal(VideoDecodingMode.Automatic, loaded.Playback.VideoDecodingMode);
+        Assert.Equal(MpvGpuProfile.Fast, loaded.Playback.MpvGpuProfile);
         Assert.Equal(new[] { "first.mkv", "second.mkv", "third.mkv", "fourth.mkv", "fifth.mkv" }, loaded.Playback.RecentVideoPaths);
         Assert.Empty(loaded.Playback.RecentSubtitlePaths);
+    }
+
+    [Fact]
+    public void Load_OlderConfigurationWithoutGpuProfile_UsesFastAndRetainsOtherSettings()
+    {
+        var store = new PortableSettingsStore(_testDirectory);
+        File.WriteAllText(store.ConfigurationPath, """
+            { "Playback": { "VideoEngine": "Mpv", "VideoDecodingMode": 1, "MpvOsdOverlayMode": "WinFormsLayered" } }
+            """);
+
+        var playback = store.Load().Playback;
+        Assert.Equal(MpvGpuProfile.Fast, playback.MpvGpuProfile);
+        Assert.Equal(VideoDecodingMode.Software, playback.VideoDecodingMode);
+        Assert.Equal(MpvOsdOverlayMode.WinFormsLayered, playback.MpvOsdOverlayMode);
     }
 
     [Fact]
@@ -185,6 +201,49 @@ public sealed class PortableSettingsStoreTests : IDisposable
             Assert.False(json.RootElement.TryGetProperty("ShowFullScreenTimeCounter", out _));
             Assert.Equal(mode, new PortableSettingsStore(_testDirectory).Load().TimeDisplayMode);
         }
+    }
+
+    [Fact]
+    public void VideoEngine_And_MpvOsdOverlayMode_DefaultAndRoundTripAsReadableJson()
+    {
+        var store = new PortableSettingsStore(_testDirectory);
+        var defaultSettings = store.Load();
+        Assert.Equal(VideoEngineKind.Mpv, defaultSettings.Playback.VideoEngine);
+        Assert.Equal(MpvOsdOverlayMode.NativeGpu, defaultSettings.Playback.MpvOsdOverlayMode);
+        Assert.False(defaultSettings.Editor.AutoSaveEnabled);
+        Assert.False(defaultSettings.Editor.CreateBackupFile);
+
+        var modified = new AppSettings();
+        modified.Playback.VideoEngine = VideoEngineKind.Flyleaf;
+        modified.Playback.MpvOsdOverlayMode = MpvOsdOverlayMode.WinFormsLayered;
+        Assert.True(store.TrySave(modified));
+
+        using var json = JsonDocument.Parse(File.ReadAllText(store.ConfigurationPath));
+        var playbackEl = json.RootElement.GetProperty("Playback");
+        Assert.Equal("Flyleaf", playbackEl.GetProperty("VideoEngine").GetString());
+        Assert.Equal("WinFormsLayered", playbackEl.GetProperty("MpvOsdOverlayMode").GetString());
+
+        var reloaded = new PortableSettingsStore(_testDirectory).Load();
+        Assert.Equal(VideoEngineKind.Flyleaf, reloaded.Playback.VideoEngine);
+        Assert.Equal(MpvOsdOverlayMode.WinFormsLayered, reloaded.Playback.MpvOsdOverlayMode);
+    }
+
+    [Fact]
+    public void Load_WhenVideoEngineOrMpvOsdOverlayModeAreOutOfRange_NormalizesToDefaults()
+    {
+        var store = new PortableSettingsStore(_testDirectory);
+        File.WriteAllText(store.ConfigurationPath, """
+            {
+              "Playback": {
+                "VideoEngine": 999,
+                "MpvOsdOverlayMode": 999
+              }
+            }
+            """);
+
+        var loaded = store.Load();
+        Assert.Equal(VideoEngineKind.Mpv, loaded.Playback.VideoEngine);
+        Assert.Equal(MpvOsdOverlayMode.NativeGpu, loaded.Playback.MpvOsdOverlayMode);
     }
 
     private static void AssertUsableDefaults(AppSettings settings)

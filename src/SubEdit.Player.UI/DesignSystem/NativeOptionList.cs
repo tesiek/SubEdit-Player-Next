@@ -17,7 +17,7 @@ public sealed class NativeOptionList : UserControl
     public event EventHandler? MetricsChanged;
     public Label CaptionFor(ButtonBase button) => _entries.Single(entry => entry.Button == button).Caption;
 
-    public T Add<T>(T button, string caption, string? description = null, ButtonBase? dependsOn = null) where T : ButtonBase
+    public T Add<T>(T button, string caption, string? description = null, ButtonBase? dependsOn = null, bool wrapCaption = false) where T : ButtonBase
     {
         button.Text = string.Empty;
         button.AccessibleName = caption;
@@ -25,7 +25,7 @@ public sealed class NativeOptionList : UserControl
         button.FlatStyle = FlatStyle.Standard;
         if (button is RadioButton radio) radio.CheckAlign = ContentAlignment.MiddleCenter;
         if (button is CheckBox check) check.CheckAlign = ContentAlignment.MiddleCenter;
-        var label = new OptionCaption(button) { Text = caption, AutoSize = false, TextAlign = ContentAlignment.TopLeft,
+        var label = new OptionCaption(button, wrapCaption) { Text = caption, AutoSize = false, TextAlign = ContentAlignment.TopLeft,
             UseCompatibleTextRendering = false, UseMnemonic = true, TabStop = false,
             Padding = new Padding(UiDesignTokens.Pixels(2, OptionsMeasureContext.Dpi(this))) };
         if (dependsOn is not null && !_entries.Any(entry => entry.Button == dependsOn))
@@ -192,8 +192,9 @@ public sealed class NativeOptionList : UserControl
         finally { _arranging = false; }
     }
 
-    private sealed class OptionCaption(ButtonBase button) : Label
+    internal sealed class OptionCaption(ButtonBase button, bool wrap) : Label
     {
+        internal bool WrapToAvailableWidth => wrap;
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);

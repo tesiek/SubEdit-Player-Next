@@ -4,6 +4,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Runtime.InteropServices;
 using SubEdit.Player.Core.Configuration;
+using SubEdit.Player.WinForms.Playback;
 
 namespace SubEdit.Player.WinForms;
 
@@ -27,6 +28,7 @@ internal sealed class VideoOverlayForm : Form
     private string _volumeText = string.Empty;
     private SubtitleCue? _subtitleCue;
     private SubtitleCue? _subtitlePreviewCue;
+    private PlaybackDebugOverlayData? _debugOverlayData;
     private Size _videoSourceSize;
     private bool _isFullScreen;
     private bool _transparentSubtitles = true;
@@ -240,6 +242,23 @@ internal sealed class VideoOverlayForm : Form
         set
         {
             _subtitlePreviewCue = value;
+            RenderLayered();
+        }
+    }
+
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal PlaybackDebugOverlayData? DebugOverlayData
+    {
+        get => _debugOverlayData;
+        set
+        {
+            if (ReferenceEquals(_debugOverlayData, value))
+            {
+                return;
+            }
+
+            _debugOverlayData = value;
             RenderLayered();
         }
     }
@@ -796,7 +815,103 @@ internal sealed class VideoOverlayForm : Form
                 textFormat);
         }
 
+        if (_debugOverlayData is not null)
+        {
+            DrawDebugOverlay(graphics, _debugOverlayData);
+        }
+
         DrawSubtitle(graphics);
+    }
+
+    private void DrawDebugOverlay(Graphics graphics, PlaybackDebugOverlayData data)
+    {
+        const float referenceWidth = 710f;
+        const float referenceHeight = 700f;
+        var dpiScale = graphics.DpiY / 96f;
+        var topOffset = 90f * dpiScale;
+        var fitScale = Math.Min(
+            Math.Max(1f, ClientSize.Width - 16f) / referenceWidth,
+            Math.Max(1f, ClientSize.Height - topOffset - 16f) / referenceHeight);
+        var scale = Math.Clamp(Math.Min(dpiScale, fitScale), 0.55f, 1.35f);
+
+        int ScalePx(float v) => Math.Max(1, (int)Math.Round(v * scale));
+
+        var outerMargin = ScalePx(10f);
+        var boxGap = ScalePx(10f);
+        var boxWidth = ScalePx(340f);
+        var totalWidth = (2 * boxWidth) + boxGap;
+        var labelWidth = ScalePx(175f);
+        var valueWidth = Math.Max(1, boxWidth - labelWidth - ScalePx(20f));
+        var boxPaddingX = ScalePx(10f);
+        var boxPaddingY = ScalePx(6f);
+
+        using var boxBrush = new SolidBrush(Color.FromArgb(208, 0, 0, 0));
+        using var headerBrush = new SolidBrush(Color.LightSalmon);
+        using var labelBrush = new SolidBrush(Color.LightSteelBlue);
+        using var valueBrush = new SolidBrush(Color.White);
+
+        using var urlFont = new Font("Courier New", Math.Max(8f, 11.5f * scale), FontStyle.Regular, GraphicsUnit.Pixel);
+        using var headerFont = new Font("Courier New", Math.Max(10f, 18f * scale), FontStyle.Bold | FontStyle.Underline, GraphicsUnit.Pixel);
+        using var rowFont = new Font("Courier New", Math.Max(8f, 14f * scale), FontStyle.Regular, GraphicsUnit.Pixel);
+
+        using var nowrapFormat = (StringFormat)StringFormat.GenericTypographic.Clone();
+        nowrapFormat.FormatFlags |= StringFormatFlags.NoWrap;
+        nowrapFormat.Trimming = StringTrimming.EllipsisCharacter;
+
+        using var centerFormat = (StringFormat)StringFormat.GenericTypographic.Clone();
+        centerFormat.Alignment = StringAlignment.Center;
+        centerFormat.FormatFlags |= StringFormatFlags.NoWrap;
+
+        var topY = Math.Max(outerMargin, (int)Math.Round(topOffset));
+        if (!string.IsNullOrWhiteSpace(data.Url))
+        {
+            var urlRowHeight = Math.Max(ScalePx(16f), (int)Math.Ceiling(urlFont.GetHeight(graphics)));
+            var urlBoxHeight = urlRowHeight + (2 * boxPaddingY);
+            var urlRect = new Rectangle(outerMargin, topY, totalWidth, urlBoxHeight);
+            graphics.FillRectangle(boxBrush, urlRect);
+            var urlTextRect = new RectangleF(
+                urlRect.X + boxPaddingX,
+                urlRect.Y + boxPaddingY,
+                Math.Max(1, urlRect.Width - (2 * boxPaddingX)),
+                urlRowHeight);
+            graphics.DrawString(data.Url, urlFont, valueBrush, urlTextRect, nowrapFormat);
+            topY = urlRect.Bottom + boxGap;
+        }
+
+        var headerHeight = Math.Max(ScalePx(22f), (int)Math.Ceiling(headerFont.GetHeight(graphics)) + ScalePx(6f));
+        var rowHeight = Math.Max(ScalePx(15f), (int)Math.Ceiling(rowFont.GetHeight(graphics)) + ScalePx(2f));
+
+        int DrawSection(int x, int y, PlaybackDebugOverlaySection section)
+        {
+            var boxHeight = (2 * boxPaddingY) + headerHeight + (section.Rows.Count * rowHeight);
+            var rect = new Rectangle(x, y, boxWidth, boxHeight);
+            graphics.FillRectangle(boxBrush, rect);
+
+            var headerRect = new RectangleF(rect.X, rect.Y + boxPaddingY, rect.Width, headerHeight);
+            graphics.DrawString(section.Title, headerFont, headerBrush, headerRect, centerFormat);
+
+            var rowY = rect.Y + boxPaddingY + headerHeight;
+            foreach (var row in section.Rows)
+            {
+                var labelRect = new RectangleF(rect.X + boxPaddingX, rowY, labelWidth, rowHeight);
+                var valRect = new RectangleF(rect.X + boxPaddingX + labelWidth, rowY, valueWidth, rowHeight);
+                graphics.DrawString(row.Label, rowFont, labelBrush, labelRect, nowrapFormat);
+                graphics.DrawString(row.Value, rowFont, valueBrush, valRect, nowrapFormat);
+                rowY += rowHeight;
+            }
+
+            return rect.Bottom + boxGap;
+        }
+
+        var leftX = outerMargin;
+        var rightX = outerMargin + boxWidth + boxGap;
+
+        var leftY = DrawSection(leftX, topY, data.PlayerSection);
+        _ = DrawSection(leftX, leftY, data.AudioSection);
+
+        var rightY = DrawSection(rightX, topY, data.VideoSection);
+        rightY = DrawSection(rightX, rightY, data.SubtitlesSection);
+        _ = DrawSection(rightX, rightY, data.StatsSection);
     }
 
     private static int MeasureOverlayTextWidth(Graphics graphics, string text, Font font, StringFormat format)

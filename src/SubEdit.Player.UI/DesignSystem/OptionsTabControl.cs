@@ -1,8 +1,22 @@
+using System.Runtime.InteropServices;
+
 namespace SubEdit.Player.UI.DesignSystem;
 
 internal sealed class OptionsTabControl : TabControl
 {
-    internal OptionsTabControl() => DrawMode = TabDrawMode.Normal;
+    private const int TcmSetMinTabWidth = 0x1331;
+
+    internal OptionsTabControl()
+    {
+        DrawMode = TabDrawMode.Normal;
+        Padding = new Point(8, 3);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        _ = SendMessage(Handle, TcmSetMinTabWidth, IntPtr.Zero, 1);
+    }
 
     protected override void OnSelectedIndexChanged(EventArgs e)
     {
@@ -35,4 +49,7 @@ internal sealed class OptionsTabControl : TabControl
             foreach (var descendant in Tree(child))
                 yield return descendant;
     }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 }

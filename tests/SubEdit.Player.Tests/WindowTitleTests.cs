@@ -72,6 +72,29 @@ public class WindowTitleTests
     }
 
     [Fact]
+    public void ActiveSessionLoss_RestoresTitleAndDisablesVideoCommands()
+    {
+        WithForm((form, playback, directory) =>
+        {
+            Assert.True(Load(form, Path.Combine(directory, "Movie.mkv")));
+            var closeVideo = (ToolStripMenuItem)typeof(Form1)
+                .GetField("_closeVideoMenuItem", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
+            Assert.True(closeVideo.Enabled);
+
+            playback.LoseActiveSession();
+            var deadline = System.Diagnostics.Stopwatch.StartNew();
+            while (closeVideo.Enabled && deadline.Elapsed < TimeSpan.FromSeconds(3))
+            {
+                Application.DoEvents();
+                Thread.Sleep(1);
+            }
+
+            Assert.Equal("SubEdit-Player Next", form.Text);
+            Assert.False(closeVideo.Enabled);
+        });
+    }
+
+    [Fact]
     public void Close_ResetsTitle()
     {
         WithForm((form, playback, directory) =>
@@ -138,6 +161,23 @@ public class WindowTitleTests
         });
     }
 
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(12000, 12000L)]
+    [InlineData(60000, 59900L)]
+    public void Resume_SeeksBeforePlaybackWhenDurationIsKnown(long storedPosition, long? expectedSeek)
+    {
+        WithForm((form, playback, directory) =>
+        {
+            var video = Path.Combine(directory, "Movie.mkv");
+            playback.BeforePlay = () => Assert.Equal(expectedSeek, playback.PreciseSeek);
+            var load = (Task<bool>)Invoke(form, "LoadVideoFile", video, storedPosition, null)!;
+
+            Assert.True(load.GetAwaiter().GetResult());
+            Assert.Equal(PlaybackState.Playing, ((IPlaybackEngine)playback).State);
+        });
+    }
+
     [Fact]
     public void StatusTimingCounters_FitLongMovieAndKeepWidthsDuringPlayback()
     {
@@ -170,12 +210,49 @@ public class WindowTitleTests
         });
     }
 
-    private static bool Load(Form1 form, string path) => (bool)Invoke(form, "LoadVideoFile", path, null, null)!;
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PendingOpen_PreservesSubtitleSelectedWhileTheFormIsResponsive(bool cancel)
+    {
+        WithForm((form, playback, directory) =>
+        {
+            var video = Path.Combine(directory, "Movie.mkv");
+            File.WriteAllText(Path.ChangeExtension(video, ".srt"), "1\r\n00:00:00,000 --> 00:00:02,000\r\nAutomatic");
+            var open = (Task<bool>)Invoke(form, "LoadVideoFile", video, null, null)!;
+            Assert.False(open.IsCompleted);
+
+            var subtitle = Path.Combine(directory, "Selected.txt");
+            File.WriteAllText(subtitle, "{25}{50}Wybrany napis");
+            Assert.True((bool)Invoke(form, "LoadSubtitleFile", subtitle, false, false)!);
+
+            if (cancel)
+            {
+                Invoke(form, "CloseVideoFile");
+            }
+            ((DeferredTitlePlayback)playback).AllowOpen.TrySetResult();
+            var until = System.Diagnostics.Stopwatch.StartNew();
+            while (!open.IsCompleted && until.Elapsed < TimeSpan.FromSeconds(3))
+            {
+                Application.DoEvents();
+                Thread.Sleep(1);
+            }
+
+            Assert.True(open.IsCompleted);
+            Assert.Equal(!cancel, open.GetAwaiter().GetResult());
+            Assert.Equal(!cancel, playback.IsOpen);
+            Assert.Equal(cancel ? "SubEdit-Player Next" : "Movie.mkv", form.Text);
+            Assert.Equal(subtitle, typeof(Form1)
+                .GetField("_currentSubtitlePath", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form));
+        }, deferredOpen: true);
+    }
+
+    private static bool Load(Form1 form, string path) => ((Task<bool>)Invoke(form, "LoadVideoFile", path, null, null)!).GetAwaiter().GetResult();
 
     private static object? Invoke(Form1 form, string name, params object?[] args) =>
         typeof(Form1).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(form, args);
 
-    private static void WithForm(Action<Form1, TitlePlayback, string> action)
+    private static void WithForm(Action<Form1, TitlePlayback, string> action, bool deferredOpen = false)
     {
         Exception? failure = null;
         var thread = new Thread(() =>
@@ -186,7 +263,9 @@ public class WindowTitleTests
                 Directory.CreateDirectory(directory);
                 var startupPath = Path.Combine(directory, "Startup.mkv");
                 File.WriteAllBytes(startupPath, []); // The fake backend opens it without native media processing.
-                var engine = DispatchProxy.Create<IPlaybackEngine, TitlePlayback>();
+                var engine = deferredOpen
+                    ? DispatchProxy.Create<IPlaybackEngine, DeferredTitlePlayback>()
+                    : DispatchProxy.Create<IPlaybackEngine, TitlePlayback>();
                 using var form = new Form1(new AppSettings(), new PortableSettingsStore(directory), new TestFactory(engine), startupPath);
                 _ = form.Handle;
                 try { action(form, (TitlePlayback)(object)engine, directory); }
@@ -206,7 +285,17 @@ public class WindowTitleTests
         public bool IsOpen;
         public bool FailOpen;
         public Action? BeforeOpen;
+        public Action? BeforePlay;
+        public long? PreciseSeek;
         private PlaybackState _state = PlaybackState.Stopped;
+        private EventHandler? _stateChanged;
+
+        public void LoseActiveSession()
+        {
+            IsOpen = false;
+            _state = PlaybackState.Stopped;
+            _stateChanged?.Invoke(this, EventArgs.Empty);
+        }
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
@@ -218,11 +307,14 @@ public class WindowTitleTests
                     if (FailOpen) throw new InvalidOperationException("Simulated failed Open");
                     return null;
                 case "Close": IsOpen = false; _state = PlaybackState.Stopped; return null;
-                case "Play": _state = PlaybackState.Playing; return null;
+                case "SeekPrecise": PreciseSeek = (long)args![0]!; return null;
+                case "Play": BeforePlay?.Invoke(); _state = PlaybackState.Playing; return null;
                 case "Pause": _state = PlaybackState.Paused; return null;
                 case "Stop": _state = PlaybackState.Stopped; return null;
                 case "get_IsMediaOpen": return IsOpen;
                 case "get_State": return _state;
+                case "add_StateChanged": _stateChanged += (EventHandler?)args![0]; return null;
+                case "remove_StateChanged": _stateChanged -= (EventHandler?)args![0]; return null;
                 case "get_DurationMilliseconds": return 60000L;
                 case "get_AudioTracks": return Array.Empty<PlaybackAudioTrack>();
                 case "get_VideoTracks": return Array.Empty<PlaybackVideoTrack>();
@@ -231,6 +323,18 @@ public class WindowTitleTests
                 default: return method.ReturnType == typeof(void) || !method.ReturnType.IsValueType
                     ? null : Activator.CreateInstance(method.ReturnType);
             }
+        }
+    }
+
+    public class DeferredTitlePlayback : TitlePlayback, IAsyncMediaOpen
+    {
+        public TaskCompletionSource AllowOpen { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task OpenAsync(string mediaPath, CancellationToken cancellationToken, long initialPositionMilliseconds)
+        {
+            await AllowOpen.Task.WaitAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            IsOpen = true;
         }
     }
 

@@ -69,6 +69,7 @@ public partial class Form1 : Form
     private readonly FullScreenWheelHook _fullScreenWheelHook;
     private readonly Random _directoryShuffleRandom = new();
     private string? _currentVideoPath;
+    private CancellationTokenSource? _mediaOpenCancellation;
     private string? _currentSubtitlePath;
     private string? _suggestedSubtitleSavePath;
     private Encoding? _subtitleEncoding;
@@ -88,6 +89,7 @@ public partial class Form1 : Form
     private DateTime _subtitleFontOsdExpiresAt;
     private DateTime _fileStatusExpiresAt;
     private DateTime _lastTimeCounterOsdUpdateAt;
+    private DateTime _lastDebugOverlayUpdateAt;
     private long _smoothedPositionMilliseconds;
     private long _lastKnownMediaLengthMilliseconds;
     private long _stoppedSeekPosition;
@@ -182,6 +184,9 @@ public partial class Form1 : Form
     private VideoDecoderMode _videoDecoderMode;
     private double _sessionFrameRate = 25d;
     private bool _sessionFrameRateOverridden;
+    private readonly VideoEngineKind _activeVideoEngine;
+    private bool _pendingEngineRestart;
+    private bool _subtitleChangesConfirmedForRestart;
 
     private enum DirectoryVideoSortOrder
     {
@@ -209,6 +214,9 @@ public partial class Form1 : Form
         _settingsStore = settingsStore;
         _startupVideoPath = startupVideoPath;
         _transparentSubtitles = _settings.TransparentSubtitles;
+        _activeVideoEngine = Enum.IsDefined(_settings.Playback.VideoEngine)
+            ? _settings.Playback.VideoEngine
+            : VideoEngineKind.Mpv;
 
         InitializeComponent();
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -256,6 +264,8 @@ public partial class Form1 : Form
             out var subtitleEditor,
             out var editorHeader,
             out var subtitleInfoBar);
+        _splitContainer.Panel2Collapsed = !_settings.Window.EditorVisible;
+        ToolbarButton("toolbarEditor").Checked = !_splitContainer.Panel2Collapsed;
         _splitContainer.Panel2.VisibleChanged += (_, _) => UpdateEditorMenuCheck();
         UpdateEditorMenuCheck();
         _fullScreenControlsPanel = CreateFullScreenControlsPanel(
@@ -426,9 +436,24 @@ public partial class Form1 : Form
         };
         _playback.StateChanged += (_, _) =>
         {
-            if (_playback.State == PlaybackState.Paused && !IsDisposed && IsHandleCreated)
+            if (IsDisposed || !IsHandleCreated || _shutdownCleanupStarted)
+            {
+                return;
+            }
+            if (_playback.State == PlaybackState.Paused)
             {
                 BeginInvoke(ApplyPendingSeekAfterPause);
+            }
+            else if (!_playback.IsMediaOpen && _currentVideoPath is not null)
+            {
+                BeginInvoke(() =>
+                {
+                    if (!_shutdownCleanupStarted && _mediaOpenCancellation is null &&
+                        _currentVideoPath is not null && !_playback.IsMediaOpen)
+                    {
+                        HandleMediaOpenFailure();
+                    }
+                });
             }
         };
         if (_playback is IEmbeddedTextSubtitleSource embeddedSubtitleSource)
@@ -449,7 +474,14 @@ public partial class Form1 : Form
             BeginInvoke(() =>
             {
                 BringApplicationToFront();
-                _subtitleEditor.Focus();
+                if (_splitContainer.Panel2Collapsed)
+                {
+                    _videoHost.Focus();
+                }
+                else
+                {
+                    _subtitleEditor.Focus();
+                }
             });
         };
         Move += (_, _) => SyncVideoOverlay();
@@ -459,6 +491,7 @@ public partial class Form1 : Form
             if (WindowState == FormWindowState.Minimized)
             {
                 _videoOverlay.Hide();
+                (_playback as INativeVideoOverlayRenderer)?.ClearNativeOverlay();
             }
             else
             {
@@ -753,8 +786,15 @@ public partial class Form1 : Form
     // threshold and MUST NOT be simplified to the standard (length - 100 ms) non-M2TS clamp.
     // Manual and programmatic seeks are blocked within this 1000 ms window for .m2ts only;
     // natural playback is permitted to reach EOF normally.
-    private bool IsUnsafeManualSeekNearEnd(long targetPosition, long length) =>
-        IsUnsafeManualSeekNearEnd(_currentVideoPath, targetPosition, length);
+    private bool IsUnsafeManualSeekNearEnd(long targetPosition, long length)
+    {
+        if (_playback is IPlaybackEngineCapabilities { RequiresM2tsNearEndSeekGuard: false })
+        {
+            return false;
+        }
+
+        return IsUnsafeManualSeekNearEnd(_currentVideoPath, targetPosition, length);
+    }
 
     internal static bool IsUnsafeManualSeekNearEnd(string? videoPath, long targetPosition, long length)
     {
@@ -777,8 +817,22 @@ public partial class Form1 : Form
     // before EOF (length - 100 ms). Targets below Duration remain untouched.
     // For .m2ts, targets are returned as-is because IsUnsafeManualSeekNearEnd handles the 1000 ms guard.
     // The 100 ms margin is empirically validated in SubEdit tests and is not a Flyleaf API guarantee.
-    private long NormalizeManualSeekTarget(long targetPosition, long length) =>
-        NormalizeManualSeekTarget(_currentVideoPath, targetPosition, length);
+    private long NormalizeManualSeekTarget(long targetPosition, long length)
+    {
+        if (_playback is IPlaybackEngineCapabilities { RequiresM2tsNearEndSeekGuard: false })
+        {
+            if (length <= 0)
+            {
+                return Math.Max(0, targetPosition);
+            }
+
+            return targetPosition >= length
+                ? Math.Max(0, length - 100)
+                : targetPosition;
+        }
+
+        return NormalizeManualSeekTarget(_currentVideoPath, targetPosition, length);
+    }
 
     internal static long NormalizeManualSeekTarget(string? videoPath, long targetPosition, long length)
     {
@@ -1314,6 +1368,10 @@ public partial class Form1 : Form
 
     private void Play()
     {
+        if (_mediaOpenCancellation is not null)
+        {
+            return;
+        }
         if (!_playback.IsMediaOpen)
         {
             RestoreLastPlayback();
@@ -1339,7 +1397,7 @@ public partial class Form1 : Form
         UpdateTransportButtons();
     }
 
-    private void RestoreLastPlayback()
+    private async void RestoreLastPlayback()
     {
         var playback = _settings.Playback;
         if (string.IsNullOrWhiteSpace(playback.LastVideoPath) || !File.Exists(playback.LastVideoPath))
@@ -1348,9 +1406,11 @@ public partial class Form1 : Form
             return;
         }
 
-        LoadVideoFile(playback.LastVideoPath, playback.LastPositionMilliseconds);
-        ShowPlaybackOsd("Odtwarzanie");
-        PositionCaretAtFirstSubtitle();
+        if (await LoadVideoFile(playback.LastVideoPath, playback.LastPositionMilliseconds))
+        {
+            ShowPlaybackOsd("Odtwarzanie");
+            PositionCaretAtFirstSubtitle();
+        }
     }
 
     private void Pause()
@@ -1438,7 +1498,7 @@ public partial class Form1 : Form
         ToggleLoopPlayback();
     }
 
-    private void HandlePlaybackEnded(long eventSessionId)
+    private async void HandlePlaybackEnded(long eventSessionId)
     {
         if (eventSessionId <= 0 || eventSessionId != _playback.SessionId || !_playback.IsMediaOpen)
         {
@@ -1464,12 +1524,12 @@ public partial class Form1 : Form
             return;
         }
 
-        if (TryAdvanceDirectoryPlayback())
+        if (await TryAdvanceDirectoryPlayback() || _shutdownCleanupStarted)
         {
             return;
         }
 
-        if (TryAdvanceNumberedPartPlayback())
+        if (await TryAdvanceNumberedPartPlayback() || _shutdownCleanupStarted)
         {
             return;
         }
@@ -1495,7 +1555,7 @@ public partial class Form1 : Form
         return true;
     }
 
-    private bool TryAdvanceDirectoryPlayback()
+    private async Task<bool> TryAdvanceDirectoryPlayback()
     {
         if (!_playDirectoryButton.Checked || string.IsNullOrWhiteSpace(_currentVideoPath))
         {
@@ -1522,10 +1582,10 @@ public partial class Form1 : Form
             return false;
         }
 
-        return LoadVideoFile(videos[currentIndex + 1]);
+        return await LoadVideoFile(videos[currentIndex + 1]);
     }
 
-    private bool TryAdvanceNumberedPartPlayback()
+    private async Task<bool> TryAdvanceNumberedPartPlayback()
     {
         var nextVideoPath = TryGetNextNumberedPartPath(_currentVideoPath);
         if (nextVideoPath is null)
@@ -1534,7 +1594,7 @@ public partial class Form1 : Form
         }
 
         var nextSubtitlePath = TryGetNextNumberedPartPath(_currentSubtitlePath);
-        return LoadVideoFile(nextVideoPath, preferredSubtitlePath: nextSubtitlePath);
+        return await LoadVideoFile(nextVideoPath, preferredSubtitlePath: nextSubtitlePath);
     }
 
     internal static string? GenerateNextNumberedPartPath(string? currentPath) =>
@@ -1546,7 +1606,7 @@ public partial class Form1 : Form
         return nextPath is not null && File.Exists(nextPath) ? nextPath : null;
     }
 
-    private void PlayAdjacentVideo(int direction)
+    private async void PlayAdjacentVideo(int direction)
     {
         if (string.IsNullOrWhiteSpace(_currentVideoPath))
         {
@@ -1577,7 +1637,10 @@ public partial class Form1 : Form
             return;
         }
 
-        LoadVideoFile(videos[targetIndex]);
+        if (!await LoadVideoFile(videos[targetIndex]))
+        {
+            return;
+        }
         ShowPlaybackOsd(direction < 0
             ? "Poprzedni plik z aktualnego katalogu"
             : "Następny plik z aktualnego katalogu");
@@ -1657,7 +1720,7 @@ public partial class Form1 : Form
 
     private void RememberPlaybackPosition()
     {
-        if (_currentVideoPath is null)
+        if (_mediaOpenCancellation is not null || _currentVideoPath is null)
         {
             return;
         }
@@ -1722,6 +1785,7 @@ public partial class Form1 : Form
             RestoreFileStatus();
         }
         UpdateTimeCounterOsd(statusPosition, length);
+        UpdateDebugOverlay();
         UpdateSubtitleOverlay(position);
         UpdateSubtitleTraceEditorReadOnly();
         UpdateSubtitleTrace(position);
@@ -1838,6 +1902,10 @@ public partial class Form1 : Form
         if (mediaInfo.DisplayWidth > 0 && mediaInfo.DisplayHeight > 0)
         {
             _videoOverlay.VideoSourceSize = new Size(mediaInfo.DisplayWidth, mediaInfo.DisplayHeight);
+            if (IsNativeVideoOverlayActive)
+            {
+                UpdateOverlayVisibility();
+            }
         }
         _resolutionStatusText = mediaInfo.DisplayWidth > 0 && mediaInfo.DisplayHeight > 0
             ? $"{mediaInfo.DisplayWidth}x{mediaInfo.DisplayHeight}"
@@ -1932,12 +2000,76 @@ public partial class Form1 : Form
         UpdateSubtitleOverlay(boundedPosition);
     }
 
+    private bool IsNativeVideoOverlayActive =>
+        _settings.Playback.MpvOsdOverlayMode == MpvOsdOverlayMode.NativeGpu &&
+        _playback is INativeVideoOverlayRenderer;
+
+    private NativeVideoOverlayState CreateNativeVideoOverlayState() =>
+        new(
+            CanvasSize: _videoPanel.ClientSize,
+            VideoSourceSize: _videoOverlay.VideoSourceSize,
+            DeviceDpi: DeviceDpi,
+            OsdText: _videoOverlay.OsdText,
+            PlaybackText: _videoOverlay.PlaybackText,
+            VolumeText: _videoOverlay.VolumeText,
+            OsdFontSize: _videoOverlay.OsdFontSize,
+            OsdTextColor: _videoOverlay.OsdTextColor,
+            OsdBackgroundColor: _videoOverlay.OsdBackgroundColor,
+            OsdBackgroundTransparencyPercent: _videoOverlay.OsdBackgroundTransparencyPercent,
+            OsdBorderColor: _videoOverlay.OsdBorderColor,
+            OsdBorderThickness: _videoOverlay.OsdBorderThickness,
+            SubtitleCue: _videoOverlay.SubtitlePreviewCue ?? _videoOverlay.SubtitleCue,
+            TransparentSubtitles: _videoOverlay.TransparentSubtitles,
+            SubtitleFontName: _videoOverlay.SubtitleFontName,
+            SubtitleFontSize: _videoOverlay.SubtitleFontSize,
+            SubtitleFontBold: _videoOverlay.SubtitleFontBold,
+            SubtitleFontSizeMode: _videoOverlay.SubtitleFontSizeMode,
+            MinimumSubtitleFontSize: _videoOverlay.MinimumSubtitleFontSize,
+            SubtitleTextColor: _videoOverlay.SubtitleTextColor,
+            SubtitleBackgroundColor: _videoOverlay.SubtitleBackgroundColor,
+            SubtitleBackgroundTransparencyPercent: _videoOverlay.SubtitleBackgroundTransparencyPercent,
+            SubtitleOutlineColor: _videoOverlay.SubtitleOutlineColor,
+            SubtitleOutlineThickness: _videoOverlay.SubtitleOutlineThickness,
+            SubtitleAlignment: _videoOverlay.SubtitleAlignment,
+            SubtitleMarginLeft: _videoOverlay.SubtitleMarginLeft,
+            SubtitleMarginRight: _videoOverlay.SubtitleMarginRight,
+            SubtitleMarginTop: _videoOverlay.SubtitleMarginTop,
+            SubtitleMarginBottom: _videoOverlay.SubtitleMarginBottom,
+            PositionSubtitlesRelativeToVideoFrame: _videoOverlay.PositionSubtitlesRelativeToVideoFrame,
+            VideoVerticalOffset: _videoOverlay.VideoVerticalOffset,
+            AdjustLineWidthToScreen: _videoOverlay.AdjustLineWidthToScreen);
+
     private void UpdateOverlayVisibility()
     {
+        if (_playback is INativeVideoOverlayRenderer nativeOverlay)
+        {
+            if (_settings.Playback.MpvOsdOverlayMode == MpvOsdOverlayMode.NativeGpu)
+            {
+                if (_videoOverlay.Visible)
+                {
+                    _videoOverlay.Hide();
+                }
+
+                if (WindowState == FormWindowState.Minimized)
+                {
+                    nativeOverlay.ClearNativeOverlay();
+                }
+                else
+                {
+                    nativeOverlay.UpdateNativeOverlay(CreateNativeVideoOverlayState());
+                }
+
+                return;
+            }
+
+            nativeOverlay.ClearNativeOverlay();
+        }
+
         var shouldShow = WindowState != FormWindowState.Minimized &&
             (!string.IsNullOrEmpty(_videoOverlay.OsdText) ||
              !string.IsNullOrEmpty(_videoOverlay.VolumeText) ||
              !string.IsNullOrEmpty(_videoOverlay.PlaybackText) ||
+             _videoOverlay.DebugOverlayData is not null ||
              _videoOverlay.SubtitlePreviewCue is not null ||
              _videoOverlay.SubtitleCue is not null);
         if (shouldShow && !_videoOverlay.Visible)
@@ -2068,7 +2200,18 @@ public partial class Form1 : Form
 
     private void SyncVideoOverlay()
     {
-        if (IsDisposed || !_videoOverlay.Visible)
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        if (IsNativeVideoOverlayActive)
+        {
+            UpdateOverlayVisibility();
+            return;
+        }
+
+        if (!_videoOverlay.Visible)
         {
             return;
         }
@@ -2146,6 +2289,7 @@ public partial class Form1 : Form
         }
         else if (wasHidden)
         {
+            HidePlaybackStatisticsOverlay();
             if (_settings.Editor.MoveCaretToCurrentSubtitleOnEditorShow)
             {
                 MoveCaretToCurrentSubtitle();
@@ -2256,7 +2400,7 @@ public partial class Form1 : Form
 
     private void OnFormClosing(object? sender, FormClosingEventArgs e)
     {
-        if (!e.Cancel && !ConfirmSubtitleChanges())
+        if (!e.Cancel && !_subtitleChangesConfirmedForRestart && !ConfirmSubtitleChanges())
         {
             e.Cancel = true;
         }
@@ -2278,6 +2422,7 @@ public partial class Form1 : Form
         }
 
         _shutdownCleanupStarted = true;
+        _mediaOpenCancellation?.Cancel();
         _seekSlider.CancelInteraction();
         _playbackTimer.Stop();
         _seekRepeatTimer.Stop();
@@ -2292,6 +2437,7 @@ public partial class Form1 : Form
         _fullScreenWheelHook.Dispose();
         // Keep the editor and video panel off screen while Flyleaf detaches
         // its swap chain and the video host is removed during final shutdown.
+        (_playback as INativeVideoOverlayRenderer)?.ClearNativeOverlay();
         _videoOverlay.Hide();
         Hide();
         _videoOverlay.Close();
@@ -2315,10 +2461,10 @@ public partial class Form1 : Form
             return;
         }
 
-        _splitContainer.SplitterDistance = Math.Clamp(
+        _splitContainer.TrySetSplitterDistance(Math.Clamp(
             _settings.Window.SplitterDistance,
             _splitContainer.Panel1MinSize,
-            maximum);
+            maximum));
     }
 
     private void ApplyWindowSettings()
@@ -2372,6 +2518,7 @@ public partial class Form1 : Form
         _settings.Window.Height = bounds.Height;
         _settings.Window.SplitterDistance = _splitContainer.SplitterDistance;
         _settings.Window.Maximized = !_isFullScreen && WindowState == FormWindowState.Maximized;
+        _settings.Window.EditorVisible = _isFullScreen ? _editorWasVisible : !_splitContainer.Panel2Collapsed;
         _settings.Volume = _volumeSlider.Value;
         SaveSettingsOrShowWarning();
     }

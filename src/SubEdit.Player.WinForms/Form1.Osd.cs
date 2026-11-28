@@ -1,9 +1,59 @@
 ﻿using SubEdit.Player.Core.Configuration;
+using SubEdit.Player.WinForms.Playback;
 
 namespace SubEdit.Player.WinForms;
 
 public partial class Form1
 {
+    private bool IsPlaybackStatisticsOverlayVisible =>
+        (_playback as IPlaybackEngineCapabilities)?.IsStatisticsOverlayVisible == true;
+
+    private void TogglePlaybackStatisticsOverlay()
+    {
+        if (_playback is not IPlaybackEngineCapabilities capabilities)
+        {
+            return;
+        }
+
+        capabilities.ToggleStatisticsOverlay();
+        UpdateDebugOverlay(force: true);
+    }
+
+    private void HidePlaybackStatisticsOverlay()
+    {
+        if (_playback is not IPlaybackEngineCapabilities capabilities || !capabilities.IsStatisticsOverlayVisible)
+        {
+            return;
+        }
+
+        capabilities.HideStatisticsOverlay();
+        _videoOverlay.DebugOverlayData = null;
+        UpdateOverlayVisibility();
+    }
+
+    private void UpdateDebugOverlay(bool force = false)
+    {
+        if (_playback is not IPlaybackEngineCapabilities capabilities || !capabilities.IsStatisticsOverlayVisible)
+        {
+            if (_videoOverlay.DebugOverlayData is not null)
+            {
+                _videoOverlay.DebugOverlayData = null;
+                UpdateOverlayVisibility();
+            }
+
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        if (!force && now - _lastDebugOverlayUpdateAt < TimeSpan.FromMilliseconds(250))
+        {
+            return;
+        }
+
+        _lastDebugOverlayUpdateAt = now;
+        _videoOverlay.DebugOverlayData = capabilities.GetDebugOverlayData(_isFullScreen);
+        UpdateOverlayVisibility();
+    }
     private void ShowVolumeOsd()
     {
         if (!CanShowInformationOsd())

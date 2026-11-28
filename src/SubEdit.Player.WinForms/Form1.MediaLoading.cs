@@ -40,12 +40,9 @@ public partial class Form1
         SelectTextSubtitle(dialog.FileName);
     }
 
-    private void OpenVideoFile(string videoPath)
-    {
-        LoadVideoFile(videoPath);
-    }
+    private async void OpenVideoFile(string videoPath) => await LoadVideoFile(videoPath);
 
-    private void OpenStartupVideo()
+    private async void OpenStartupVideo()
     {
         if (string.IsNullOrWhiteSpace(_startupVideoPath) ||
             !File.Exists(_startupVideoPath) ||
@@ -60,7 +57,7 @@ public partial class Form1
             StringComparison.OrdinalIgnoreCase)
             ? _settings.Playback.LastPositionMilliseconds
             : 0;
-        LoadVideoFile(_startupVideoPath, resumePosition);
+        await LoadVideoFile(_startupVideoPath, resumePosition);
     }
 
     private void ConfigureFileDropTargets(Control control)
@@ -196,9 +193,9 @@ public partial class Form1
         }
     }
 
-    private bool LoadVideoFile(string videoPath, long? resumePosition = null, string? preferredSubtitlePath = null)
+    private async Task<bool> LoadVideoFile(string videoPath, long? resumePosition = null, string? preferredSubtitlePath = null)
     {
-        if (!ConfirmSubtitleChanges())
+        if (_mediaOpenCancellation is not null || !ConfirmSubtitleChanges())
         {
             return false;
         }
@@ -225,9 +222,27 @@ public partial class Form1
             _settings.Playback.LastSubtitleTrackId = null;
         }
 
+        using var opening = new CancellationTokenSource();
+        _mediaOpenCancellation = opening;
+        UpdateCloseVideoMenuState();
         try
         {
-            _playback.Open(videoPath);
+            var requestedPosition = Math.Max(0, resumePosition.GetValueOrDefault());
+            var asyncOpen = _playback as IAsyncMediaOpen;
+            if (asyncOpen is not null)
+            {
+                await asyncOpen.OpenAsync(videoPath, opening.Token, requestedPosition);
+                opening.Token.ThrowIfCancellationRequested();
+                if (!_playback.IsMediaOpen)
+                {
+                    HandleMediaOpenFailure();
+                    return false;
+                }
+            }
+            else
+            {
+                _playback.Open(videoPath);
+            }
             _lastKnownMediaLengthMilliseconds = 0;
             _stoppedSeekPosition = 0;
             SynchronizeSmoothedPosition(0);
@@ -239,19 +254,20 @@ public partial class Form1
             _videoCodecStatusText = string.Empty;
             UpdateEditorDecoderStatus();
             _currentVideoPath = videoPath;
-            _pendingResumePosition = resumePosition is > 0 ? resumePosition : null;
+            _pendingResumePosition = null;
             _pendingResumePrecise = false;
             _settings.Playback.LastVideoPath = videoPath;
             RememberRecentFile(_settings.Playback.RecentVideoPaths, videoPath);
-            _settings.Playback.LastPositionMilliseconds = resumePosition ?? 0;
             _isStopped = false;
             _automaticTrackSelectionPending = true;
-            if (!TryLoadMatchingSubtitle(videoPath) &&
+            // Preserve subtitles typed or opened while the video was loading.
+            if (!_isSubtitleDirty && _currentSubtitlePath is null &&
+                !TryLoadMatchingSubtitle(videoPath) &&
                 !string.IsNullOrWhiteSpace(preferredSubtitlePath))
             {
                 LoadSubtitleFile(preferredSubtitlePath, showErrors: false);
             }
-            _playback.Play();
+            StartOpenedVideo(requestedPosition, positionPassedToOpen: asyncOpen is not null);
             ApplyMovieTransformations();
             ApplyPlaybackSpeed();
             RefreshFilePathStatus();
@@ -262,10 +278,49 @@ public partial class Form1
         }
         catch (Exception exception)
         {
-            Debug.WriteLine($"Failed to load video file '{videoPath}': {exception.Message}");
-            HandleMediaOpenFailure();
+            if (!opening.IsCancellationRequested && !_shutdownCleanupStarted)
+            {
+                Debug.WriteLine($"Failed to load video file '{videoPath}': {exception.Message}");
+                HandleMediaOpenFailure();
+            }
             return false;
         }
+        finally
+        {
+            _mediaOpenCancellation = null;
+            if (!_shutdownCleanupStarted)
+            {
+                UpdateCloseVideoMenuState();
+            }
+        }
+    }
+
+    private void StartOpenedVideo(long requestedPosition, bool positionPassedToOpen)
+    {
+        var position = requestedPosition;
+        if (requestedPosition > 0)
+        {
+            var length = _playback.DurationMilliseconds;
+            position = IsUnsafeManualSeekNearEnd(requestedPosition, length)
+                ? 0
+                : NormalizeManualSeekTarget(requestedPosition, length);
+
+            if (!positionPassedToOpen && length <= 0)
+            {
+                _pendingResumePosition = position;
+                _pendingResumePrecise = true;
+            }
+            else if (positionPassedToOpen ? position != requestedPosition : position > 0)
+            {
+                _playback.SeekPrecise(position);
+            }
+
+            MarkPastUnsortedSubtitleWarnings(position);
+            SynchronizeSmoothedPosition(position);
+        }
+
+        _settings.Playback.LastPositionMilliseconds = position;
+        _playback.Play();
     }
 
     private void HandleMediaOpenFailure()
@@ -317,7 +372,7 @@ public partial class Form1
 
     private void CloseVideoFile()
     {
-        if (!_playback.IsMediaOpen && _currentVideoPath is null)
+        if (_mediaOpenCancellation is null && !_playback.IsMediaOpen && _currentVideoPath is null)
         {
             return;
         }
@@ -330,6 +385,7 @@ public partial class Form1
         _showVideoEndPosition = false;
         _pendingResumePosition = null;
         _pendingResumePrecise = false;
+        _mediaOpenCancellation?.Cancel();
         _playback.Close();
         _audioTrackStatusText = string.Empty;
         _seekSlider.DurationMilliseconds = 0;
@@ -370,7 +426,7 @@ public partial class Form1
     private void UpdateCloseVideoMenuState()
     {
         var hasVideo = _playback.IsMediaOpen && _currentVideoPath is not null;
-        _closeVideoMenuItem?.Enabled = hasVideo;
+        _closeVideoMenuItem?.Enabled = hasVideo || _mediaOpenCancellation is { IsCancellationRequested: false };
         _videoPropertiesMenuItem?.Enabled = hasVideo;
         _goToVideoPositionMenuItem?.Enabled = hasVideo;
         _measureSubtitleDelayMenuItem?.Enabled = hasVideo && _subtitleDocument.Cues.Count > 0;

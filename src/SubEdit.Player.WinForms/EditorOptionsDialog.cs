@@ -9,6 +9,11 @@ internal sealed partial class EditorOptionsDialog : DialogWindow
     private readonly UiFontOwner _fonts;
     private readonly EditorSettings _editorInitial;
     private readonly bool _softwareInitial;
+    private readonly bool _mpvInitial;
+    private readonly MpvGpuProfile _initialMpvGpuProfile;
+    private readonly Dictionary<MpvGpuProfile, RadioButton> _gpuProfileButtons = [];
+    private MpvOsdOverlayMode _selectedMpvOsdOverlayMode;
+    private bool _updatingOsdModeRadios;
     private readonly Dictionary<string, object> _initial = [];
     internal CheckBox AutoSave { get; private set; } = null!;
     internal NumericUpDown Minutes { get; private set; } = null!;
@@ -17,6 +22,10 @@ internal sealed partial class EditorOptionsDialog : DialogWindow
     private ComboBox _font = null!;
     private NumericUpDown _fontSize = null!;
     internal RadioButton Software { get; private set; } = null!;
+    internal RadioButton FlyleafEngine { get; private set; } = null!;
+    internal RadioButton MpvEngine { get; private set; } = null!;
+    internal RadioButton OsdModeA { get; private set; } = null!;
+    internal RadioButton OsdModeB { get; private set; } = null!;
     public EditorOptionsDialog(
         EditorSettings settings,
         EditingSettings editingSettings,
@@ -48,6 +57,13 @@ internal sealed partial class EditorOptionsDialog : DialogWindow
         ArgumentNullException.ThrowIfNull(informationOsdSettings);
         _editorInitial = settings;
         _softwareInitial = playbackSettings.VideoDecodingMode == VideoDecodingMode.Software;
+        _mpvInitial = playbackSettings.VideoEngine == VideoEngineKind.Mpv;
+        _initialMpvGpuProfile = Enum.IsDefined(playbackSettings.MpvGpuProfile)
+            ? playbackSettings.MpvGpuProfile
+            : MpvGpuProfile.Fast;
+        _selectedMpvOsdOverlayMode = Enum.IsDefined(playbackSettings.MpvOsdOverlayMode)
+            ? playbackSettings.MpvOsdOverlayMode
+            : MpvOsdOverlayMode.NativeGpu;
         _initial["ReactionSeconds"] = editingSettings.ReactionSeconds;
         _initial["ApplyReactionToEndFrame"] = editingSettings.ApplyReactionToEndFrame;
         _initial["ApplyReactionWhenMeasuringSubtitleDelay"] = editingSettings.ApplyReactionWhenMeasuringSubtitleDelay;
@@ -134,8 +150,8 @@ internal sealed partial class EditorOptionsDialog : DialogWindow
         Copies = Number(s.BackupFileCount, 1, 99);
         var backupRow = misc.AddAdaptiveRow();
         _backup = backupRow.AddCheckBox("Twórz kopię zapasową pliku z napisami (*.bak)", s.CreateBackupFile);
-        backupRow.AddField("Maks. liczba kopii:", Copies);
-        NativeOptionList.BindEnabled(Copies, _backup);
+        var backupCopiesField = backupRow.AddField("Maks. liczba kopii:", Copies);
+        NativeOptionList.BindEnabled(backupCopiesField, _backup);
         var font = page.AddSection("Czcionka edytora");
         _font = new OptionsFontCombo();
         _font.Items.AddRange(SystemFontCatalog.GetFamilyNames().Append(s.FontName).Distinct().Cast<object>().ToArray());
@@ -157,12 +173,87 @@ internal sealed partial class EditorOptionsDialog : DialogWindow
     private SettingsPageLayout VideoPage()
     {
         var page = new SettingsPageLayout();
+        var engine = page.AddSection("Silnik odtwarzania wideo");
+        MpvEngine = engine.AddRadioOption("libmpv (MPV) (domyślny)", "- Domyślny silnik odtwarzania (zmiana wymaga restartu programu).", _mpvInitial);
+        FlyleafEngine = engine.AddRadioOption("Flyleaf", "- Alternatywny silnik odtwarzania (zmiana wymaga restartu programu).", !_mpvInitial);
+
+        var gpuProfiles = page.AddSection("Jakość renderowania i profil GPU (libmpv)");
+        void AddProfile(MpvGpuProfile profile, string title, string description) =>
+            _gpuProfileButtons.Add(profile, gpuProfiles.AddRadioOption(title, description, _initialMpvGpuProfile == profile, wrapDescription: true));
+
+        AddProfile(MpvGpuProfile.Fast, "Szybki (fast)",
+            "— Minimalne zużycie GPU (skalowanie dwuliniowe, bez ditheringu — poziom silnika Flyleaf). Polecany dla starszych GPU, grafik zintegrowanych i laptopów.");
+        AddProfile(MpvGpuProfile.Balanced, "Zbalansowany (balanced)",
+            "- Skalowanie dwuliniowe przy niskim zużyciu GPU, lekki dithering i dynamiczne mapowanie HDR.");
+        AddProfile(MpvGpuProfile.Default, "Wysoka jakość (standardowy mpv)",
+            "- Wieloprzebiegowe skalowanie Lanczos w 16-bit FBO, wygładzanie sigmoidalne i dithering szumem (dawny gpu-hq). Wymaga szybszego GPU.");
+        AddProfile(MpvGpuProfile.HighQuality, "Najwyższa jakość (high-quality)",
+            "- Maksymalna jakość referencyjna (filtr polarny EWA Lanczos i odzyskiwanie kontrastu HDR). Dla wydajnych kart graficznych.");
+        MpvEngine.CheckedChanged += (_, _) => gpuProfiles.Enabled = MpvEngine.Checked;
+        gpuProfiles.Enabled = MpvEngine.Checked;
+
+        var osdMode = page.AddSection("Renderowanie OSD i napisów");
+        OsdModeB = osdMode.AddRadioOption("Natywne GPU Direct3D 11 (Tryb B)", "Bezpośrednio w klatce wideo na GPU (domyślny dla libmpv).", _mpvInitial && _selectedMpvOsdOverlayMode == MpvOsdOverlayMode.NativeGpu);
+        OsdModeA = osdMode.AddRadioOption("Warstwa okienkowa WinForms (Tryb A)", "Przezroczyste okno GDI+ (stały tryb dla Flyleaf).", !_mpvInitial || _selectedMpvOsdOverlayMode == MpvOsdOverlayMode.WinFormsLayered);
+
+        FlyleafEngine.CheckedChanged += (_, _) => SyncOsdModeControlsForSelectedEngine();
+        MpvEngine.CheckedChanged += (_, _) => SyncOsdModeControlsForSelectedEngine();
+        OsdModeA.CheckedChanged += (_, _) => OnOsdModeRadioChanged();
+        OsdModeB.CheckedChanged += (_, _) => OnOsdModeRadioChanged();
+        SyncOsdModeControlsForSelectedEngine();
+
         var decoding = page.AddSection("Dekodowanie filmu");
-        decoding.AddText("Ustawienie sposobu dekodowania filmu:");
         decoding.AddRadioOption("Automatyczne", "Używa dekodowania sprzętowego (H/W), jeśli jest dostępne.\r\nW przeciwnym razie automatycznie używa dekodowania programowego (S/W).", !_softwareInitial);
         Software = decoding.AddRadioOption("Programowe (S/W)", "Zawsze używa dekodowania programowego.", _softwareInitial);
-        decoding.AddText("Zmiana sposobu dekodowania zostanie zastosowana po ponownym otwarciu pliku wideo.");
+        decoding.AddText("Zmiana zostanie zastosowana po ponownym otwarciu pliku wideo dla Flyleaf lub od razu dla libmpv.");
         return page;
+    }
+
+    private void SyncOsdModeControlsForSelectedEngine()
+    {
+        _updatingOsdModeRadios = true;
+        try
+        {
+            if (MpvEngine.Checked)
+            {
+                OsdModeA.Enabled = true;
+                OsdModeB.Enabled = true;
+                var isNativeGpu = _selectedMpvOsdOverlayMode == MpvOsdOverlayMode.NativeGpu;
+                OsdModeB.Checked = isNativeGpu;
+                OsdModeA.Checked = !isNativeGpu;
+            }
+            else
+            {
+                OsdModeA.Checked = true;
+                OsdModeB.Checked = false;
+                OsdModeA.Enabled = false;
+                OsdModeB.Enabled = false;
+            }
+        }
+        finally
+        {
+            _updatingOsdModeRadios = false;
+        }
+    }
+
+    private void OnOsdModeRadioChanged()
+    {
+        if (_updatingOsdModeRadios || !MpvEngine.Checked)
+        {
+            return;
+        }
+
+        _selectedMpvOsdOverlayMode = OsdModeB.Checked
+            ? MpvOsdOverlayMode.NativeGpu
+            : MpvOsdOverlayMode.WinFormsLayered;
+    }
+
+    internal void SetSelectedVideoEngine(VideoEngineKind engine)
+    {
+        var isMpv = engine == VideoEngineKind.Mpv;
+        MpvEngine.Checked = isMpv;
+        FlyleafEngine.Checked = !isMpv;
+        SyncOsdModeControlsForSelectedEngine();
     }
     public EditorSettings CreateEditorSettings() => new()
     {
@@ -214,6 +305,13 @@ internal sealed partial class EditorOptionsDialog : DialogWindow
     public SubtitleFontSizeMode SelectedSubtitleFontSizeMode => Read<bool>("SubtitleRelative") ? SubtitleFontSizeMode.RelativeToWindow : SubtitleFontSizeMode.Constant;
     public SubtitleAlignment SelectedSubtitleAlignment => (SubtitleAlignment)(Read<int>("SubtitleAlignment") + 1);
     public VideoDecodingMode SelectedVideoDecodingMode => Software.Checked ? VideoDecodingMode.Software : VideoDecodingMode.Automatic;
+    public VideoEngineKind SelectedVideoEngine => MpvEngine.Checked ? VideoEngineKind.Mpv : VideoEngineKind.Flyleaf;
+    public MpvGpuProfile SelectedMpvGpuProfile =>
+        _gpuProfileButtons.Single(entry => entry.Value.Checked).Key;
+
+    internal void SetSelectedMpvGpuProfile(MpvGpuProfile profile) => _gpuProfileButtons[profile].Checked = true;
+
+    public MpvOsdOverlayMode SelectedMpvOsdOverlayMode => _selectedMpvOsdOverlayMode;
     public InformationOsdSettings CreateInformationOsdSettings() => new()
     {
         Position = Read<bool>("OsdHidden") ? InformationOsdPosition.Hidden : InformationOsdPosition.TopRight,

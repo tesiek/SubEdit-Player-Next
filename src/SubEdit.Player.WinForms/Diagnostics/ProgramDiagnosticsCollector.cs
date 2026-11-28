@@ -38,11 +38,26 @@ internal static class ProgramDiagnosticsCollector
             return new DiagnosticLibrary(name, version ?? assemblyVersion, $"załadowana; AssemblyVersion {assemblyVersion}");
         }).ToList();
         libraries.AddRange(PlaybackDiagnostics.CaptureFfmpegVersions());
+        libraries.Add(new("libmpv-2.dll", null,
+            Playback.MPV.MpvBootstrap.IsLoaded ? "załadowana" : "niezaładowana"));
         libraries.Add(new("Scintilla.dll", scintillaVersion, "native; wrapper"));
         libraries.Add(new("Lexilla.dll", lexillaVersion, "native; wrapper"));
         var media = PlaybackDiagnostics.Capture(playback, path, decodingMode);
-        return new(new(program, libraries, media, createdAt, TimeZoneInfo.Local.Id), media.IsOpen ? path : null);
+        var orderedLibraries = libraries.OrderBy(library => LibraryGroup(library.Name)).ToArray();
+        return new(new(program, orderedLibraries, media, createdAt, TimeZoneInfo.Local.Id), media.IsOpen ? path : null);
     }
+
+    private static int LibraryGroup(string name) => name switch
+    {
+        "libmpv-2.dll" => 0,
+        "FlyleafLib" => 1,
+        "Flyleaf.FFmpeg.Bindings" => 2,
+        _ when TryGetKnownFfmpegFile(name, out _, out _) => 3,
+        "Scintilla.NET" => 4,
+        "Scintilla.dll" => 5,
+        "Lexilla.dll" => 6,
+        _ => 7
+    };
 
     internal static async Task<ProgramDiagnosticsSnapshot> CompleteAsync(DiagnosticsRequest request, SystemDiagnosticsCache systemCache)
     {
@@ -60,28 +75,72 @@ internal static class ProgramDiagnosticsCollector
             request.Snapshot.CreatedAt, request.Snapshot.TimeZoneId, await systemTask.ConfigureAwait(false));
     }
 
-    private static IReadOnlyList<DiagnosticLibrary> ReadKnownLibraryFiles(IReadOnlyList<DiagnosticLibrary> libraries)
+    internal static IReadOnlyList<DiagnosticLibrary> ReadKnownLibraryFiles(IReadOnlyList<DiagnosticLibrary> libraries)
     {
         var nativePaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             using var process = Process.GetCurrentProcess();
             foreach (ProcessModule module in process.Modules)
-                if (module.ModuleName is "Scintilla.dll" or "Lexilla.dll") nativePaths[module.ModuleName] = module.FileName;
+            {
+                if (module.ModuleName is "libmpv-2.dll" or "Scintilla.dll" or "Lexilla.dll"
+                    or "avcodec-63.dll" or "avformat-63.dll" or "avutil-61.dll"
+                    or "avfilter-12.dll" or "swresample-7.dll" or "swscale-10.dll")
+                {
+                    nativePaths[module.ModuleName] = module.FileName;
+                }
+            }
         }
         catch (Exception) { /* Known deployment paths remain available as a labelled fallback. */ }
+
+        if (!nativePaths.ContainsKey("libmpv-2.dll") && Playback.MPV.MpvBootstrap.IsLoaded)
+        {
+            nativePaths["libmpv-2.dll"] = Playback.MPV.MpvBootstrap.MpvDllPath;
+        }
+
         var result = new List<DiagnosticLibrary>();
         foreach (var library in libraries)
         {
-            var native = library.Name is "Scintilla.dll" or "Lexilla.dll";
+            if (TryGetKnownFfmpegFile(library.Name, out var ffmpegDll, out var useProductVersion))
+            {
+                if (library.Version is not null)
+                {
+                    result.Add(library);
+                    continue;
+                }
+
+                try
+                {
+                    var isLoaded = nativePaths.TryGetValue(ffmpegDll, out var loadedFfmpegPath);
+                    var ffmpegPath = isLoaded
+                        ? loadedFfmpegPath!
+                        : Path.Combine(AppContext.BaseDirectory, "FFmpeg", ffmpegDll);
+                    var info = FileVersionInfo.GetVersionInfo(ffmpegPath);
+                    var version = useProductVersion
+                        ? (!string.IsNullOrWhiteSpace(info.ProductVersion) ? info.ProductVersion : info.FileVersion)
+                        : (!string.IsNullOrWhiteSpace(info.FileVersion) ? info.FileVersion : info.ProductVersion);
+                    result.Add(new(library.Name, version, isLoaded ? "załadowana; metadane modułu" : "dostarczona; metadane pliku"));
+                }
+                catch (Exception)
+                {
+                    result.Add(library);
+                }
+
+                continue;
+            }
+
+            var native = library.Name is "libmpv-2.dll" or "Scintilla.dll" or "Lexilla.dll";
             if (!native && library.Version is not null) { result.Add(library); continue; }
             if (!native && !ManagedLibraries.Contains(library.Name)) { result.Add(library); continue; }
             try
             {
                 var isLoaded = nativePaths.TryGetValue(library.Name, out var loadedPath);
-                var path = isLoaded ? loadedPath! : native
-                    ? Path.Combine(AppContext.BaseDirectory, "runtimes", "win-x64", "native", library.Name)
-                    : Path.Combine(AppContext.BaseDirectory, library.Name + ".dll");
+                var path = isLoaded ? loadedPath! : library.Name switch
+                {
+                    "libmpv-2.dll" => Playback.MPV.MpvBootstrap.MpvDllPath,
+                    "Scintilla.dll" or "Lexilla.dll" => Path.Combine(AppContext.BaseDirectory, "runtimes", "win-x64", "native", library.Name),
+                    _ => Path.Combine(AppContext.BaseDirectory, library.Name + ".dll")
+                };
                 var info = FileVersionInfo.GetVersionInfo(path);
                 var version = !string.IsNullOrWhiteSpace(info.ProductVersion) ? info.ProductVersion : info.FileVersion;
                 result.Add(new(library.Name, version, isLoaded ? "załadowana; metadane modułu" : "dostarczona; metadane pliku"));
@@ -89,5 +148,38 @@ internal static class ProgramDiagnosticsCollector
             catch (Exception) { result.Add(library); }
         }
         return result.AsReadOnly();
+    }
+
+    private static bool TryGetKnownFfmpegFile(string libraryName, out string dllFileName, out bool useProductVersion)
+    {
+        useProductVersion = false;
+        switch (libraryName)
+        {
+            case "FFmpeg":
+                dllFileName = "avutil-61.dll";
+                useProductVersion = true;
+                return true;
+            case "avcodec":
+                dllFileName = "avcodec-63.dll";
+                return true;
+            case "avformat":
+                dllFileName = "avformat-63.dll";
+                return true;
+            case "avutil":
+                dllFileName = "avutil-61.dll";
+                return true;
+            case "avfilter":
+                dllFileName = "avfilter-12.dll";
+                return true;
+            case "swresample":
+                dllFileName = "swresample-7.dll";
+                return true;
+            case "swscale":
+                dllFileName = "swscale-10.dll";
+                return true;
+            default:
+                dllFileName = string.Empty;
+                return false;
+        }
     }
 }

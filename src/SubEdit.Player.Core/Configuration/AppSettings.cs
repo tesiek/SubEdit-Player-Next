@@ -91,9 +91,9 @@ public sealed class InformationOsdSettings
 
 public sealed class EditorSettings
 {
-    public bool AutoSaveEnabled { get; set; } = true;
+    public bool AutoSaveEnabled { get; set; }
     public int AutoSaveMinutes { get; set; } = 5;
-    public bool CreateBackupFile { get; set; } = true;
+    public bool CreateBackupFile { get; set; }
     public int BackupFileCount { get; set; } = 1;
     public string FontName { get; set; } = "Courier New";
     public int FontSize { get; set; } = 10;
@@ -190,6 +190,12 @@ public sealed class SubtitleLineLimitSettings
 
 public sealed class PlaybackSettings
 {
+    [JsonConverter(typeof(JsonStringEnumConverter<VideoEngineKind>))]
+    public VideoEngineKind VideoEngine { get; set; } = VideoEngineKind.Mpv;
+    [JsonConverter(typeof(JsonStringEnumConverter<MpvOsdOverlayMode>))]
+    public MpvOsdOverlayMode MpvOsdOverlayMode { get; set; } = MpvOsdOverlayMode.NativeGpu;
+    [JsonConverter(typeof(JsonStringEnumConverter<MpvGpuProfile>))]
+    public MpvGpuProfile MpvGpuProfile { get; set; } = MpvGpuProfile.Fast;
     public VideoDecodingMode VideoDecodingMode { get; set; } = VideoDecodingMode.Automatic;
     public int UserSeekBackwardSeconds { get; set; } = 3;
     public int UserSeekForwardSeconds { get; set; } = 3;
@@ -206,6 +212,26 @@ public sealed class PlaybackSettings
     public int? LastSubtitleTrackId { get; set; }
 }
 
+public enum VideoEngineKind
+{
+    Flyleaf = 0,
+    Mpv = 1
+}
+
+public enum MpvOsdOverlayMode
+{
+    NativeGpu = 0,
+    WinFormsLayered = 1
+}
+
+public enum MpvGpuProfile
+{
+    Fast,
+    Balanced,
+    Default,
+    HighQuality
+}
+
 public enum VideoDecodingMode
 {
     Automatic = 0,
@@ -220,4 +246,5 @@ public sealed class WindowSettings
     public int Height { get; set; } = 720;
     public int SplitterDistance { get; set; } = 300;
     public bool Maximized { get; set; }
+    public bool EditorVisible { get; set; } = true;
 }

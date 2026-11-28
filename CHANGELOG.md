@@ -1,8 +1,28 @@
 # Changelog
 
-Istotne zmiany w SubEdit-Player Next. Sekcja `Unreleased` jest podstawą przyszłych Release Notes; nie oznacza nowego opublikowanego wydania.
+Istotne zmiany w SubEdit-Player Next. Daty przy numerach wersji oznaczają daty publikacji.
 
 ## [Unreleased]
+
+## [1.2.0] - 2026-11-28
+
+### Added
+
+- Dodano `libmpv` jako domyślny silnik odtwarzania wideo. Flyleaf pozostaje dostępny w `Opcje → Wideo`. Zmiana silnika wymaga ponownego uruchomienia programu.
+- Dodano cztery profile jakości obrazu dla libmpv: Szybki, Zbalansowany, Wysoka jakość i Najwyższa jakość. Profil można zmieniać podczas odtwarzania, niezależnie od trybu dekodowania.
+- Dodano wybór dekodowania wideo oraz dwóch trybów renderowania OSD i napisów w libmpv: natywnego Direct3D 11 (Tryb B) i warstwy WinForms (Tryb A). Flyleaf korzysta z Trybu A.
+- Dodano statystyki odtwarzania pod klawiszem `I`, dostępne na pełnym ekranie lub przy zwiniętym edytorze.
+
+### Changed
+
+- Usprawniono obraz libmpv, w tym obsługę Dolby Vision, oraz otwieranie filmów bez blokowania interfejsu.
+- Ujednolicono właściwości filmu dla obu silników i uporządkowano listę bibliotek w Diagnostyce programu.
+- Wydanie zawiera oficjalny libmpv v0.42.0 LGPLv3 dla Windows x64.
+
+### Fixed
+
+- Usunięto błysk początkowych klatek przy wznowieniu filmu i poprawiono przewijanie oraz przechodzenie klatka po klatce w libmpv.
+- Poprawiono wyświetlanie kursywy, pogrubienia i podkreślenia w wielowierszowych napisach SRT/TXT oraz tekstowych napisach osadzonych w plikach MKV.
 
 ## [1.1.0] - 2026-11-08
 

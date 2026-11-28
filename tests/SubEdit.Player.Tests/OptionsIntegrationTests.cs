@@ -71,7 +71,8 @@ public class OptionsIntegrationTests
     {
         Editor=d.CreateEditorSettings(),Editing=d.CreateEditingSettings(),SubtitlePlayback=d.CreateSubtitlePlaybackSettings(),InformationOsd=d.CreateInformationOsdSettings(),
         Playback=new(){UserSeekBackwardSeconds=d.SelectedUserSeekBackwardSeconds,UserSeekForwardSeconds=d.SelectedUserSeekForwardSeconds,PauseOnMinimize=d.SelectedPauseOnMinimize,
-            PauseWhenDialogDisplayed=d.SelectedPauseWhenDialogDisplayed,PauseOnDeactivate=d.SelectedPauseOnDeactivate,ExitFullscreenWhenPlaybackEnds=d.SelectedExitFullscreenWhenPlaybackEnds,VideoDecodingMode=d.SelectedVideoDecodingMode},
+            PauseWhenDialogDisplayed=d.SelectedPauseWhenDialogDisplayed,PauseOnDeactivate=d.SelectedPauseOnDeactivate,ExitFullscreenWhenPlaybackEnds=d.SelectedExitFullscreenWhenPlaybackEnds,
+            VideoDecodingMode=d.SelectedVideoDecodingMode,VideoEngine=d.SelectedVideoEngine,MpvOsdOverlayMode=d.SelectedMpvOsdOverlayMode,MpvGpuProfile=d.SelectedMpvGpuProfile},
         SubtitleFontName=d.SelectedSubtitleFontName,SubtitleFontSize=d.SelectedSubtitleFontSize,SubtitleFontBold=d.SelectedSubtitleFontBold,SubtitleFontSizeMode=d.SelectedSubtitleFontSizeMode,
         MinimumSubtitleFontSize=d.SelectedMinimumSubtitleFontSize,SubtitleTextColorArgb=d.SelectedSubtitleTextColor.ToArgb(),SubtitleBackgroundColorArgb=d.SelectedSubtitleBackgroundColor.ToArgb(),
         SubtitleBackgroundTransparencyPercent=d.SelectedSubtitleBackgroundTransparencyPercent,SubtitleOutlineColorArgb=d.SelectedSubtitleOutlineColor.ToArgb(),SubtitleOutlineThickness=d.SelectedSubtitleOutlineThickness,
@@ -80,12 +81,12 @@ public class OptionsIntegrationTests
     };
     private static AppSettings NonDefault() => new()
     {
-        Editor=new(){AutoSaveEnabled=false,AutoSaveMinutes=17,CreateBackupFile=false,BackupFileCount=8,FontName="Arial",FontSize=17,HighlightInvalidFormat=false,HighlightUnsortedLines=false,
+        Editor=new(){AutoSaveEnabled=true,AutoSaveMinutes=17,CreateBackupFile=true,BackupFileCount=8,FontName="Arial",FontSize=17,HighlightInvalidFormat=false,HighlightUnsortedLines=false,
             HighlightShortLines=false,HighlightVeryShortLines=false,MoveCaretToCurrentSubtitleOnEditorShow=true,MoveCaretToCurrentSubtitleOnFullScreenExit=true},
         Editing=new(){ReactionSeconds=12.34,ApplyReactionToEndFrame=true,ApplyReactionWhenMeasuringSubtitleDelay=true,PreserveSubtitleDurationWhenInsertingStartFrame=true,
             MoveCaretToNextLineAfterInsertingFrame=true,DefaultFiftyCharacterDisplaySeconds=45.67,AdditionalDefaultDisplaySeconds=89.12},
         SubtitlePlayback=new(){AdjustLineWidthToScreen=false,InterpretMicroDvdControlCodes=false,WarnOnUnsortedSubtitles=false,ItalicLinesStartingWithSlash=false,ItalicLinesStartingWithAsterisk=false,ItalicLinesStartingWithHash=false,MinimumGapFrames=13},
-        Playback=new(){VideoDecodingMode=VideoDecodingMode.Software,UserSeekBackwardSeconds=127,UserSeekForwardSeconds=259,PauseOnMinimize=false,PauseWhenDialogDisplayed=true,PauseOnDeactivate=true,ExitFullscreenWhenPlaybackEnds=true},
+        Playback=new(){VideoDecodingMode=VideoDecodingMode.Software,VideoEngine=VideoEngineKind.Flyleaf,MpvOsdOverlayMode=MpvOsdOverlayMode.WinFormsLayered,MpvGpuProfile=MpvGpuProfile.HighQuality,UserSeekBackwardSeconds=127,UserSeekForwardSeconds=259,PauseOnMinimize=false,PauseWhenDialogDisplayed=true,PauseOnDeactivate=true,ExitFullscreenWhenPlaybackEnds=true},
         InformationOsd=new(){Position=InformationOsdPosition.Hidden,FontSize=23,DisplayDurationSeconds=12.3,ShowInWindowedMode=false,TextColorArgb=Color.Lime.ToArgb(),BackgroundColorArgb=Color.Red.ToArgb(),
             BackgroundTransparencyPercent=37,BorderColorArgb=Color.Blue.ToArgb(),BorderThickness=4},
         SubtitleFontName="Courier New",SubtitleFontSize=43,SubtitleFontBold=true,SubtitleFontSizeMode=SubtitleFontSizeMode.Constant,MinimumSubtitleFontSize=19,
@@ -93,17 +94,52 @@ public class OptionsIntegrationTests
         SubtitleAlignment=SubtitleAlignment.TopRight,SubtitleMarginLeft=-13,SubtitleMarginRight=18,SubtitleMarginTop=23,SubtitleMarginBottom=-7,PositionSubtitlesRelativeToVideoFrame=true,LastOptionsTabIndex=4
     };
     [Theory] [InlineData(false)] [InlineData(true)]
-    public void All58Settings_MapAndPersistWithoutChangingInput(bool customized) => SubtitleDialogLayoutTests.Sta(() =>
+    public void DialogSettings_MapAndPersistWithoutChangingInput(bool customized) => SubtitleDialogLayoutTests.Sta(() =>
     {
         var original=customized?NonDefault():new AppSettings();var json=JsonSerializer.Serialize(original);
         using var d=Dialog(original);d.Show();SubtitleDialogLayoutTests.Pump();
-        Assert.Equal(45,d.AdditionalControls.Count); // 45 + 12 Editor + 1 Video = 58.
+        Assert.Equal(45,d.AdditionalControls.Count);
         Assert.Equal(json,JsonSerializer.Serialize(Capture(d)));Assert.Equal(json,JsonSerializer.Serialize(original));
         var dir=Path.Combine(Path.GetTempPath(),"SubEdit-UI1-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
         try { var store=new PortableSettingsStore(dir);Assert.True(store.TrySave(Capture(d)));using var reopened=Dialog(store.Load());Assert.Equal(json,JsonSerializer.Serialize(Capture(reopened))); }
         finally { Directory.Delete(dir,true); }
         d.Close();
     });
+    [Fact]
+    public void VideoProfiles_FitReferenceClientSizeAndWrapDescriptions() => SubtitleDialogLayoutTests.Sta(() =>
+    {
+        using var dialog = Dialog(new AppSettings { LastOptionsTabIndex = 6 });
+        dialog.SetUiFont(9.75f);
+        using var fit = new OptionsFit(dialog, dialog.LayoutView);
+        fit.HoldInitialLayout();
+        _ = dialog.Handle;
+        fit.CompleteInitialLayout();
+
+        var entry = dialog.LayoutView.Pages[6];
+        var groups = SubtitleDialogLayoutTests.Descendants(entry.Page).OfType<GroupBox>().ToArray();
+        Assert.Equal(new[]
+        {
+            "Silnik odtwarzania wideo", "Jakość renderowania i profil GPU (libmpv)",
+            "Renderowanie OSD i napisów", "Dekodowanie filmu"
+        }, groups.Select(group => group.Text));
+        var optionList = Assert.Single(SubtitleDialogLayoutTests.Descendants(groups[1]).OfType<NativeOptionList>());
+        var labels = optionList.Controls.OfType<Label>().ToArray();
+        Assert.Equal(4, labels.Length);
+        Assert.All(labels, label =>
+        {
+            Assert.True(optionList.ClientRectangle.Contains(label.Bounds), label.Text);
+            Assert.True(label.Height >= label.GetPreferredSize(new Size(label.Width, 0)).Height, label.Text);
+        });
+
+        if (dialog.DeviceDpi == 96 && dialog.Font.Name == "Segoe UI" &&
+            Screen.FromControl(dialog).WorkingArea is { Width: >= 750, Height: >= 780 })
+        {
+            Assert.Equal(new Size(679, 713), dialog.ClientSize);
+            Assert.True(entry.Viewport.ContentHeight <= entry.Viewport.ClientSize.Height);
+        }
+        Assert.False(dialog.Visible);
+    });
+
     [Theory] [InlineData(9f)] [InlineData(10f)] [InlineData(12f)] [InlineData(15f)] [InlineData(18f)] [InlineData(24f)]
     public void SevenPages_FontRoundTripNavigationAndFallbackScroll(float points) => SubtitleDialogLayoutTests.Sta(() =>
     {
@@ -111,6 +147,7 @@ public class OptionsIntegrationTests
         d.SetUiFont(points);SubtitleDialogLayoutTests.Pump();var stable=d.Size;
         Console.WriteLine($"Options {points} pt: ClientSize={d.ClientSize}, Outer={d.Size}");
         Assert.Equal(new[]{"Edytor","Edycja","Napisy","Wygląd napisów","Film","OSD","Wideo"},d.LayoutView.Tabs.TabPages.Cast<TabPage>().Select(p=>p.Text));
+        Assert.Equal(new Point(8,3),d.LayoutView.Tabs.Padding);Assert.True(d.LayoutView.Tabs.GetTabRect(4).Width<d.LayoutView.Tabs.GetTabRect(0).Width);
         for(var page=0;page<7;page++)
         {
             d.LayoutView.Tabs.SelectedIndex=page;SubtitleDialogLayoutTests.Pump();Assert.Equal(stable,d.Size);
@@ -205,7 +242,7 @@ public class OptionsIntegrationTests
     public void EditedValuesAcrossAllPages_PersistAndReload() => SubtitleDialogLayoutTests.Sta(() =>
     {
         using var d=Dialog(new());d.Show();SubtitleDialogLayoutTests.Pump();
-        d.AutoSave.Checked=false;d.Minutes.Value=16;d.Copies.Value=5;d.Software.Checked=true;
+        d.AutoSave.Checked=true;d.Minutes.Value=16;d.Copies.Value=5;d.Software.Checked=true;
         foreach(var pair in d.AdditionalControls)
         {
             switch(pair.Value)
@@ -233,7 +270,7 @@ public class OptionsIntegrationTests
     {
         var s=new AppSettings();using var d=Dialog(s);var applied=0;AppSettings? saved=null;
         d.ApplyRequested+=(_,_)=>{applied++;saved=Capture(d);};d.Show();SubtitleDialogLayoutTests.Pump();
-        d.AutoSave.Checked=false;Assert.False(d.Minutes.Enabled);d.AutoSave.Checked=true;Assert.True(d.Minutes.Enabled);
+        Assert.False(d.AutoSave.Checked);Assert.False(d.Minutes.Enabled);d.AutoSave.Checked=true;Assert.True(d.Minutes.Enabled);d.AutoSave.Checked=false;Assert.False(d.Minutes.Enabled);d.AutoSave.Checked=true;Assert.True(d.Minutes.Enabled);
         d.Minutes.Value=19;d.LayoutView.Actions.Button(DialogActionRole.Apply).PerformClick();Assert.Equal(1,applied);Assert.True(d.Visible);Assert.Equal(19,saved!.Editor.AutoSaveMinutes);
         d.Minutes.Value=27;d.LayoutView.Actions.Button(DialogActionRole.Cancel).PerformClick();Assert.Equal(1,applied);Assert.Equal(19,saved.Editor.AutoSaveMinutes);Assert.Equal(DialogResult.Cancel,d.DialogResult);d.Close();
         using var ok=Dialog(s);ok.ApplyRequested+=(_,_)=>applied++;ok.Show();SubtitleDialogLayoutTests.Pump();ok.LayoutView.Actions.Button(DialogActionRole.Ok).PerformClick();Assert.Equal(2,applied);Assert.Equal(DialogResult.OK,ok.DialogResult);ok.Close();

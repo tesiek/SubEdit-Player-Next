@@ -45,6 +45,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="SubEdit.Player.Next" />
     <InternalsVisibleTo Include="SubEdit.Player.Tests" />
   </ItemGroup>
 

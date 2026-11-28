@@ -340,6 +340,23 @@ public partial class Form1
             base.OnMouseCaptureChanged(e);
         }
 
+        /// <summary>
+        /// Sets <see cref="SplitContainer.SplitterDistance"/> while guarding against transient GDI+
+        /// <see cref="ExternalException"/> thrown by <c>SplitContainer.RepaintSplitterRect()</c> when
+        /// direct HWND device contexts are unavailable (e.g., non-interactive test desktops).
+        /// </summary>
+        public void TrySetSplitterDistance(int distance)
+        {
+            try
+            {
+                SplitterDistance = distance;
+            }
+            catch (ExternalException)
+            {
+                Invalidate(SplitterRectangle);
+            }
+        }
+
         private void SetSplitterDistanceFromMouse(Point location)
         {
             var position = (Orientation == Orientation.Horizontal ? location.Y : location.X) - _splitterGrabOffset;
@@ -351,12 +368,26 @@ public partial class Form1
             }
 
             var previousDistance = SplitterDistance;
-            SplitterDistance = Math.Clamp(position, Panel1MinSize, maximum);
+            TrySetSplitterDistance(Math.Clamp(position, Panel1MinSize, maximum));
             if (SplitterDistance != previousDistance)
             {
                 Panel2.Refresh();
                 _transportToolbarRepaintTarget?.Refresh();
                 _seekSliderRepaintTarget?.Refresh();
+            }
+        }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            try
+            {
+                base.OnLayout(e);
+            }
+            catch (ExternalException)
+            {
+                Panel1.ResumeLayout(performLayout: true);
+                Panel2.ResumeLayout(performLayout: true);
+                Invalidate(SplitterRectangle);
             }
         }
 

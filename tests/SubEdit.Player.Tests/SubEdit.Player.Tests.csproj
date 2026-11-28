@@ -23,6 +23,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="Fixtures\multiline-italics.mkv" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\SubEdit.Player.Core\SubEdit.Player.Core.csproj" />
     <ProjectReference Include="..\..\src\SubEdit.Player.WinForms\SubEdit.Player.WinForms.csproj" />
   </ItemGroup>

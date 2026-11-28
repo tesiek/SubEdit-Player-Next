@@ -603,6 +603,12 @@ public partial class Form1
             return true;
         }
 
+        if (CanUsePlayerOnlyShortcut() && keyData == Keys.I)
+        {
+            TogglePlaybackStatisticsOverlay();
+            return true;
+        }
+
         if (keyData == (Keys.Control | Keys.Alt | Keys.OemPeriod))
         {
             ToggleDirectoryPlaybackFromShortcut();

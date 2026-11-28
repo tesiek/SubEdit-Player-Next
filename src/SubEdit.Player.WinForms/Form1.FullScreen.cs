@@ -281,8 +281,8 @@ public partial class Form1
             ToolbarButton("toolbarFullscreen").Checked = true;
             _fullScreenMenuItem?.Checked = true;
             _videoOverlay.IsFullScreen = true;
+            UpdateDebugOverlay(force: true);
             UpdateTimeCounterOsd(_playback.PositionMilliseconds, _playback.DurationMilliseconds, force: true);
-            ShowPlaybackOsd("Pełny ekran");
             BeginInvoke(SyncVideoOverlay);
             return;
         }
@@ -304,8 +304,15 @@ public partial class Form1
         ToolbarButton("toolbarFullscreen").Checked = false;
         _fullScreenMenuItem?.Checked = false;
         _videoOverlay.IsFullScreen = false;
+        if (!_splitContainer.Panel2Collapsed)
+        {
+            HidePlaybackStatisticsOverlay();
+        }
+        else
+        {
+            UpdateDebugOverlay(force: true);
+        }
         UpdateTimeCounterOsd(_playback.PositionMilliseconds, _playback.DurationMilliseconds, force: true);
-        ShowPlaybackOsd("Tryb okienkowy");
         BeginInvoke(RestoreWindowActivation);
     }
 }

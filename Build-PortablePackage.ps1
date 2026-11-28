@@ -111,10 +111,6 @@ $applicationDll=Join-Path $runtime 'SubEdit.Player.Next.dll'
 $productVersion=(Get-Item -LiteralPath $applicationDll).VersionInfo.ProductVersion
 $zipName=Get-PackageZipName $productVersion $Candidate.IsPresent $CandidateLabel
 $ffmpegComplianceReady=$sourceVerified -and $distributionReady
-$ownerReleaseApproved=$ApproveReleaseWithUnverifiedFFmpegSource.IsPresent
-if($ownerReleaseApproved){
-    Write-Warning ('EXPLICIT OWNER RELEASE APPROVAL: packaging is authorized while FFmpeg source/distribution verification may remain incomplete. This does not confirm GPL compliance. FFmpegComplianceReady={0}.' -f $ffmpegComplianceReady)
-}
 if(Test-Path -LiteralPath $output){throw 'Use a new empty package directory; existing artifacts will not be overwritten.'}
 $roots=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach($name in @('SubEdit.Player.Next.exe','SubEdit.Player.Next.dll','SubEdit.Player.Next.deps.json','SubEdit.Player.Next.runtimeconfig.json')){[void]$roots.Add($name)}
@@ -125,6 +121,7 @@ foreach($target in $deps.targets.PSObject.Properties){foreach($library in $targe
 }}
 $help=@('SubEditHelp.html','SkrotyKlawiszowe.html','faq_edycja.html')
 $native=@('avcodec-63.dll','avfilter-12.dll','avformat-63.dll','avutil-61.dll','swresample-7.dll','swscale-10.dll')
+$nativePaths=@($native|ForEach-Object {'FFmpeg/'+$_})+@('MPV/libmpv-2.dll','runtimes/win-x64/native/Scintilla.dll','runtimes/win-x64/native/Lexilla.dll')
 $selected=[Collections.Generic.List[string]]::new()
 $runtimeFiles=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach($file in Get-ChildItem -LiteralPath $runtime -Recurse -File -Force){
@@ -132,14 +129,13 @@ foreach($file in Get-ChildItem -LiteralPath $runtime -Recurse -File -Force){
     if($runtimeFiles.ContainsKey($relative)){throw "Ambiguous runtime path: $relative"}
     $runtimeFiles.Add($relative,$file.FullName)
     $allow=($relative -notmatch '/' -and $roots.Contains($relative)) -or
-      ($relative -match '^FFmpeg/([^/]+)$' -and $native -contains $Matches[1]) -or
-      ($relative -in @('runtimes/win-x64/native/Scintilla.dll','runtimes/win-x64/native/Lexilla.dll')) -or
+      ($relative -in $nativePaths) -or
       ($relative -match '^doc/([^/]+)$' -and $help -contains $Matches[1])
     if(-not $allow){continue}
     if($relative -match '(?i)(^|/)(src|tests|bin|obj|\.cache|\.git|images)(/|$)|\.pdb$|SubEditHelp-Editor\.html$'){throw "Forbidden package entry: $relative"}
     $selected.Add($relative)
 }
-foreach($required in @($roots)+@($native|ForEach-Object {'FFmpeg/'+$_})+@($help|ForEach-Object {'doc/'+$_})+@('runtimes/win-x64/native/Scintilla.dll','runtimes/win-x64/native/Lexilla.dll')){
+foreach($required in @($roots)+$nativePaths+@($help|ForEach-Object {'doc/'+$_})){
     if(-not $selected.Contains($required)){throw "Missing required runtime entry: $required"}
 }
 # The input review can also cover files excluded from the ZIP. Verify any such entries,
@@ -164,14 +160,62 @@ foreach($relative in $approvedHashes.Keys){
     }
 }
 
+# The policy belongs to the packager, not to the runtime or its review manifest.
+$policyPath = Join-Path $sourceRoot 'PortableReleasePolicy.json'
+$ownerReleaseApproval = 'NOT PROVIDED'
+$ffmpegRuntimeChange = 'NO_BASELINE'
+$ffmpegChangedFiles = @()
+if (Test-Path -LiteralPath $policyPath) {
+    $policyJson = [IO.File]::ReadAllText($policyPath)
+    if (-not $policyJson.TrimStart().StartsWith('{', [StringComparison]::Ordinal)) {
+        throw 'Invalid PortableReleasePolicy.json: expected a JSON object.'
+    }
+    $policy = ConvertFrom-Json -InputObject $policyJson
+    if ($policy -isnot [pscustomobject] -or
+        -not $policy.PSObject.Properties['AllowUnverifiedFFmpegSource'] -or
+        $policy.AllowUnverifiedFFmpegSource -isnot [bool] -or
+        -not $policy.PSObject.Properties['FFmpegRuntimeSHA256'] -or
+        $policy.FFmpegRuntimeSHA256 -isnot [pscustomobject] -or
+        -not @($policy.FFmpegRuntimeSHA256.PSObject.Properties).Count) {
+        throw 'Invalid PortableReleasePolicy.json: expected a Boolean approval and nonempty FFmpegRuntimeSHA256.'
+    }
+    $baseline = @{}
+    foreach ($entry in $policy.FFmpegRuntimeSHA256.PSObject.Properties) {
+        if ($entry.Name -cnotmatch '\A[A-Za-z0-9_-]+\.dll\z' -or
+            $entry.Value -isnot [string] -or $entry.Value -notmatch '\A[0-9a-fA-F]{64}\z') {
+            throw 'Invalid PortableReleasePolicy.json: expected FFmpeg DLL names and SHA-256 hashes.'
+        }
+        $baseline.Add($entry.Name, $entry.Value)
+    }
+    $ffmpegChangedFiles = @(foreach ($name in (@($baseline.Keys) + $native | Sort-Object -Unique)) {
+        if ($name -notin $native -or -not $baseline.ContainsKey($name) -or
+            $baseline[$name] -ne $approvedHashes["FFmpeg/$name"]) {
+            "FFmpeg/$name"
+        }
+    })
+    $ffmpegRuntimeChange = if ($ffmpegChangedFiles.Count) { 'CHANGED' } else { 'BASELINE_MATCH' }
+    if ($ffmpegChangedFiles.Count) {
+        Write-Warning ('FFmpeg runtime differs from the policy baseline: ' + ($ffmpegChangedFiles -join ', '))
+    }
+    if ($policy.AllowUnverifiedFFmpegSource -and -not $Candidate -and -not $sourceVerified) {
+        $ownerReleaseApproval = 'STANDING_POLICY'
+    }
+}
+if ($ApproveReleaseWithUnverifiedFFmpegSource) {
+    $ownerReleaseApproval = 'EXPLICIT'
+}
+if ($ownerReleaseApproval -ne 'NOT PROVIDED') {
+    Write-Warning ('OWNER RELEASE APPROVAL ({0}): this does not confirm FFmpeg source verification or GPL compliance. FFmpegComplianceReady={1}.' -f $ownerReleaseApproval, $ffmpegComplianceReady)
+}
+
 try { $revisionProblem = Get-PublicRevisionProblem }
 catch { $revisionProblem = "Could not verify public build provenance: $($_.Exception.Message)" }
 $publicRevisionReady = -not $revisionProblem
-$finalPackageAllowed = $publicRevisionReady -and ($ffmpegComplianceReady -or $ownerReleaseApproved)
+$finalPackageAllowed = $publicRevisionReady -and ($ffmpegComplianceReady -or $ownerReleaseApproval -ne 'NOT PROVIDED')
 if (-not $Candidate -and -not $ValidateOnly) {
     if (-not $publicRevisionReady) { throw "Final package blocked: $revisionProblem" }
     if (-not $finalPackageAllowed) {
-        throw 'Final package blocked: verified FFmpeg source/distribution or explicit owner release approval is required.'
+        throw 'Final package blocked: verified FFmpeg source/distribution or owner release approval is required.'
     }
 }
 
@@ -179,6 +223,10 @@ if (-not $Candidate -and -not $ValidateOnly) {
 foreach($relative in $selected){
     $bytes=[IO.File]::ReadAllBytes((Join-Path $runtime $relative))
     $ascii=[Text.Encoding]::ASCII.GetString($bytes)
+    if($relative -eq 'MPV/libmpv-2.dll'){
+        # The embedded upstream JavaScript module resolver lists virtual roots in this comment.
+        $ascii=$ascii.Replace("if it's not fs-root/home/dos-drive/builtin/meta-dir",'')
+    }
     $unicode=[Text.Encoding]::Unicode.GetString($bytes)
     $privatePattern='(?i)[A-Z]:[\\/](?:Users|AI)[\\/]|/(?:home|Users)/|[\\/]\.cache[\\/]'
     if($ascii -match $privatePattern -or $unicode -match $privatePattern){throw "Private build metadata in runtime input: $relative. Rebuild Release without debug metadata."}
@@ -206,7 +254,7 @@ if($ValidateOnly){
     foreach($entry in $previewEntries){$byPreviewPath[$entry.Path]=$entry}
     $previewPaths=[string[]]@($previewEntries | ForEach-Object {$_.Path})
     [Array]::Sort($previewPaths,[StringComparer]::Ordinal)
-    [pscustomobject]@{Status='VALIDATED / NO FILES WRITTEN';Zip=$zip;ZipName=$zipName;Files=$previewEntries.Count;ProductVersion=$productVersion;FinalPackageAllowed=$finalPackageAllowed;PublicRevisionReady=$publicRevisionReady;PublicRevisionProblem=$revisionProblem;FFmpegComplianceReady=$ffmpegComplianceReady;FFmpegSourceVerification=if($sourceVerified){'VERIFIED'}else{'UNVERIFIED'};OwnerReleaseApproval=if($ownerReleaseApproved){'EXPLICIT'}else{'NOT PROVIDED'};Manifest=@($previewPaths | ForEach-Object {$byPreviewPath[$_]})}
+    [pscustomobject]@{Status='VALIDATED / NO FILES WRITTEN';Zip=$zip;ZipName=$zipName;Files=$previewEntries.Count;ProductVersion=$productVersion;FinalPackageAllowed=$finalPackageAllowed;PublicRevisionReady=$publicRevisionReady;PublicRevisionProblem=$revisionProblem;FFmpegComplianceReady=$ffmpegComplianceReady;FFmpegSourceVerification=if($sourceVerified){'VERIFIED'}else{'UNVERIFIED'};OwnerReleaseApproval=$ownerReleaseApproval;FFmpegRuntimeChange=$ffmpegRuntimeChange;FFmpegChangedFiles=$ffmpegChangedFiles;Manifest=@($previewPaths | ForEach-Object {$byPreviewPath[$_]})}
     return
 }
 New-Item -ItemType Directory -Path $output -Force | Out-Null
@@ -241,6 +289,6 @@ try{foreach($entry in $manifest){
     $outputStream=$created.Open()
     try{$inputStream.CopyTo($outputStream)}finally{$inputStream.Dispose();$outputStream.Dispose()}
 }}finally{$archive.Dispose()}
-$result=[ordered]@{Status=if($Candidate){'CANDIDATE / NOT FINAL / NOT FOR DISTRIBUTION'}else{'PACKAGED / PUBLICATION REQUIRES SEPARATE APPROVAL'};Zip=$zip;SHA256=(Get-FileHash -LiteralPath $zip).Hash;Bytes=(Get-Item -LiteralPath $zip).Length;Files=$manifest.Count;ProductVersion=$productVersion;ZipTimestamp=$ZipTimestamp;ZipTimestampConvention='Fixed UTC wall-clock components; ZIP has no timezone field';FFmpegComplianceReady=$ffmpegComplianceReady;FFmpegSourceVerification=if($sourceVerified){'VERIFIED'}else{'UNVERIFIED'};OwnerReleaseApproval=if($ownerReleaseApproved){'EXPLICIT'}else{'NOT PROVIDED'}}
+$result=[ordered]@{Status=if($Candidate){'CANDIDATE / NOT FINAL / NOT FOR DISTRIBUTION'}else{'PACKAGED / PUBLICATION REQUIRES SEPARATE APPROVAL'};Zip=$zip;SHA256=(Get-FileHash -LiteralPath $zip).Hash;Bytes=(Get-Item -LiteralPath $zip).Length;Files=$manifest.Count;ProductVersion=$productVersion;ZipTimestamp=$ZipTimestamp;ZipTimestampConvention='Fixed UTC wall-clock components; ZIP has no timezone field';FFmpegComplianceReady=$ffmpegComplianceReady;FFmpegSourceVerification=if($sourceVerified){'VERIFIED'}else{'UNVERIFIED'};OwnerReleaseApproval=$ownerReleaseApproval;FFmpegRuntimeChange=$ffmpegRuntimeChange;FFmpegChangedFiles=$ffmpegChangedFiles}
 $result | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $output 'package-result.json') -Encoding utf8
 $result | ConvertTo-Json -Depth 4

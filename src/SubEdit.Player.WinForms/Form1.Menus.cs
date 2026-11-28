@@ -606,7 +606,7 @@ public partial class Form1
             for (var index = 0; index < videos.Count; index++)
             {
                 var path = videos[index];
-                menu.DropDownItems.Add(Item($"{index + 1} {path}", () => LoadVideoFile(path)));
+                menu.DropDownItems.Add(Item($"{index + 1} {path}", () => OpenVideoFile(path)));
             }
 
             if (videos.Count > 0 && subtitles.Count > 0)

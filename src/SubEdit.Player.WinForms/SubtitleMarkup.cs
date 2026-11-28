@@ -474,13 +474,73 @@ internal static class SubtitleMarkup
             index++;
         }
 
-        foreach (var rawLine in text.Replace("\r\n", "\n").Replace('\r', '\n').Replace('|', '\n').Split('\n'))
+        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Replace('|', '\n').Split('\n');
+        var pairedTags = text.Contains('<') ? FindPairedStyleTags(lines, options) : null;
+        Span<int> activeTagEnds = stackalloc int[3] { -1, -1, -1 };
+        var continuingStyle = SubtitleTextStyle.None;
+        var lineOffset = 0;
+        foreach (var rawLine in lines)
         {
-            result.Add(new SubtitleLine(ParseRuns(rawLine, wholeCueDefaults, options)));
+            result.Add(new SubtitleLine(ParseRuns(
+                rawLine, wholeCueDefaults, options, pairedTags, activeTagEnds, lineOffset, ref continuingStyle)));
+            lineOffset += rawLine.Length + 1;
         }
 
         return new ParsedSubtitleCue(result, position);
     }
+
+    private static Dictionary<int, int> FindPairedStyleTags(string[] lines, SubtitleRenderOptions options)
+    {
+        var pairs = new Dictionary<int, int>();
+        var openings = new Stack<int>?[3];
+        var lineOffset = 0;
+        foreach (var line in lines)
+        {
+            for (var index = 0; index < line.Length;)
+            {
+                if (options.InterpretMicroDvdControlCodes && TryReadMicroDvdCode(line, index, out var code))
+                {
+                    index += code.Length;
+                    continue;
+                }
+
+                if (line[index] is not ('<' or '{') || !TryReadOtherMarkupAction(line, index, out var action))
+                {
+                    index++;
+                    continue;
+                }
+
+                var slot = GetPairedStyleSlot(line[index], action);
+                if (slot >= 0)
+                {
+                    if (action.Enable != SubtitleTextStyle.None)
+                    {
+                        (openings[slot] ??= new()).Push(lineOffset + index);
+                    }
+                    else if (openings[slot]?.TryPop(out var opening) == true)
+                    {
+                        pairs.Add(opening, lineOffset + index);
+                    }
+                }
+
+                index += action.Length;
+            }
+
+            lineOffset += line.Length + 1;
+        }
+
+        return pairs;
+    }
+
+    private static int GetPairedStyleSlot(char marker, MarkupAction action) => marker == '<'
+        ? (action.Enable | action.Disable) switch
+        {
+            SubtitleTextStyle.Italic => 0,
+            SubtitleTextStyle.Bold => 1,
+            SubtitleTextStyle.Underline => 2,
+            _ => -1
+        }
+        : -1;
 
     internal static SubtitleTextDefaults ParseDocumentDefaults(
         IReadOnlyList<string> lines,
@@ -566,7 +626,11 @@ internal static class SubtitleMarkup
     private static IReadOnlyList<SubtitleTextRun> ParseRuns(
         string source,
         SubtitleTextDefaults defaults,
-        SubtitleRenderOptions options)
+        SubtitleRenderOptions options,
+        Dictionary<int, int>? pairedTags,
+        Span<int> activeTagEnds,
+        int lineOffset,
+        ref SubtitleTextStyle continuingStyle)
     {
         var runs = new List<SubtitleTextRun>();
         var index = 0;
@@ -582,6 +646,9 @@ internal static class SubtitleMarkup
             index += leadingCode.Length;
         }
 
+        // Only paired HTML tags can add an i/b/u style to the next line.
+        defaults = defaults with { Style = defaults.Style | continuingStyle };
+        var lineOnlyStyles = SubtitleTextStyle.None;
         var runDefaults = defaults;
         if (index < source.Length && IsLegacyItalicMarker(source[index], options))
         {
@@ -632,7 +699,38 @@ internal static class SubtitleMarkup
             if (TryReadOtherMarkupAction(source, index, out var action) && index + action.Length <= end)
             {
                 Flush();
-                var style = (defaults.Style | action.Enable) & ~action.Disable;
+                var disable = action.Disable;
+                var slot = GetPairedStyleSlot(source[index], action);
+                var tagOffset = lineOffset + index;
+                if (slot < 0)
+                {
+                    continuingStyle = (continuingStyle | action.Enable) & ~disable;
+                }
+                else if (action.Enable != SubtitleTextStyle.None)
+                {
+                    if (pairedTags?.TryGetValue(tagOffset, out var closing) == true)
+                    {
+                        activeTagEnds[slot] = Math.Max(closing, activeTagEnds[slot]);
+                        continuingStyle |= action.Enable;
+                    }
+                    else
+                    {
+                        lineOnlyStyles |= action.Enable;
+                    }
+                }
+                else
+                {
+                    // Closing an inner pair leaves the outer style in effect.
+                    if (tagOffset < activeTagEnds[slot])
+                    {
+                        disable = SubtitleTextStyle.None;
+                    }
+
+                    continuingStyle &= ~disable;
+                    disable &= ~lineOnlyStyles;
+                }
+
+                var style = (defaults.Style | action.Enable) & ~disable;
                 defaults = defaults with
                 {
                     Style = style,

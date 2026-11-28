@@ -108,6 +108,18 @@ public sealed class PortableSettingsStore
         }
         normalized.Playback.RecentVideoPaths = NormalizeRecentFiles(normalized.Playback.RecentVideoPaths);
         normalized.Playback.RecentSubtitlePaths = NormalizeRecentFiles(normalized.Playback.RecentSubtitlePaths);
+        if (!Enum.IsDefined(normalized.Playback.VideoEngine))
+        {
+            normalized.Playback.VideoEngine = VideoEngineKind.Mpv;
+        }
+        if (!Enum.IsDefined(normalized.Playback.MpvOsdOverlayMode))
+        {
+            normalized.Playback.MpvOsdOverlayMode = MpvOsdOverlayMode.NativeGpu;
+        }
+        if (!Enum.IsDefined(normalized.Playback.MpvGpuProfile))
+        {
+            normalized.Playback.MpvGpuProfile = MpvGpuProfile.Fast;
+        }
         if (!Enum.IsDefined(normalized.Playback.VideoDecodingMode))
         {
             normalized.Playback.VideoDecodingMode = VideoDecodingMode.Automatic;

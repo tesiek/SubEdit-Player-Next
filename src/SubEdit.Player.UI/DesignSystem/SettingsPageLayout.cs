@@ -296,10 +296,10 @@ public sealed class SettingsPageLayout : UserControl, IDialogContent
             return Options().Add(new CheckBox { Checked = isChecked, UseVisualStyleBackColor = true }, text, dependsOn: dependsOn);
         }
 
-        public RadioButton AddRadioOption(string text, string description = "", bool isChecked = false)
+        public RadioButton AddRadioOption(string text, string description = "", bool isChecked = false, bool wrapDescription = false)
         {
             return Options().Add(new RadioButton { Checked = isChecked, Tag = text, UseVisualStyleBackColor = true },
-                description.Length == 0 ? text : $"{text} {description}");
+                description.Length == 0 ? text : $"{text} {description}", wrapCaption: wrapDescription);
         }
 
         public RadioButton AddRadioChoice(string text, string description, bool isChecked = false) =>

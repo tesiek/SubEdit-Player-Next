@@ -281,7 +281,7 @@ public class MenuDpiIntegrationTests(ITestOutputHelper output)
         try
         {
             Assert.True((bool)typeof(Form1).GetMethod("TrySaveSubtitleToPath", Hidden)!.Invoke(form, [subtitlePath])!);
-            Assert.True((bool)typeof(Form1).GetMethod("LoadVideoFile", Hidden)!.Invoke(form, [path, null, subtitlePath])!);
+            Assert.True(((Task<bool>)typeof(Form1).GetMethod("LoadVideoFile", Hidden)!.Invoke(form, [path, null, subtitlePath])!).GetAwaiter().GetResult());
             AssertFilmAvailability(true);
             Assert.True(trace.Enabled);
             trace.PerformClick();

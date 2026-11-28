@@ -212,7 +212,7 @@ public class EditorToolbarTests
             foreach (var name in new[] { "A.mkv", "B.mkv", "C.mkv" })
                 File.WriteAllBytes(Path.Combine(directory, name), []);
             var load = typeof(Form1).GetMethod("LoadVideoFile", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            Assert.True((bool)load.Invoke(form, [Path.Combine(directory, "B.mkv"), null, null])!);
+            Assert.True(((Task<bool>)load.Invoke(form, [Path.Combine(directory, "B.mkv"), null, null])!).GetAwaiter().GetResult());
             var playback = (WindowTitleTests.TitlePlayback)(object)Field<IPlaybackEngine>(form, "_playback");
             var opens = 0;
             playback.BeforeOpen = () => opens++;

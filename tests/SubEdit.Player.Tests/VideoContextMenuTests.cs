@@ -203,6 +203,51 @@ public class VideoContextMenuTests
     }
 
     [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void CloseAndReopen_RestoresWindowedEditorVisibility(bool editorVisible, bool closeFromFullScreen)
+    {
+        WithForm((form, _, _, directory) =>
+        {
+            var split = FormField<SplitContainer>(form, "_splitContainer");
+            Assert.False(split.Panel2Collapsed);
+            if (!editorVisible)
+            {
+                FormField<ToolStrip>(form, "_mainToolbar").Items["toolbarEditor"]!.PerformClick();
+            }
+            Assert.Equal(!editorVisible, split.Panel2Collapsed);
+
+            if (closeFromFullScreen)
+            {
+                form.WindowState = FormWindowState.Maximized;
+                var f11 = Message.Create(form.Handle, 0x0100, (nint)Keys.F11, 0);
+                Assert.True(Application.FilterMessage(ref f11));
+                Assert.True(split.Panel2Collapsed);
+                Assert.True(FormField<bool>(form, "_isFullScreen"));
+            }
+
+            form.Close();
+            Assert.True(form.IsDisposed);
+            var store = new PortableSettingsStore(directory);
+            Assert.True(File.Exists(store.ConfigurationPath));
+            var settings = store.Load();
+            Assert.Equal(editorVisible, settings.Window.EditorVisible);
+
+            var nextFactory = new TestFactory(DispatchProxy.Create<IPlaybackEngine, TestPlayback>());
+            using var next = new TestForm(settings, store, nextFactory);
+            Assert.False(FormField<bool>(next, "_isFullScreen"));
+            Assert.Equal(FormWindowState.Normal, next.WindowState);
+            Assert.Equal(!editorVisible, FormField<SplitContainer>(next, "_splitContainer").Panel2Collapsed);
+            Assert.Equal(editorVisible, FormField<ToolStripMenuItem>(next, "_editorMenuItem").Checked);
+            var editorButton = Assert.IsAssignableFrom<ToolStripButton>(
+                FormField<ToolStrip>(next, "_mainToolbar").Items["toolbarEditor"]);
+            Assert.Equal(editorVisible, editorButton.Checked);
+        });
+    }
+
+    [Theory]
     [InlineData("late-handler")]
     [InlineData("aborted-session")]
     [InlineData("unsaved-subtitles")]

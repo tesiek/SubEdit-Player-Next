@@ -4,9 +4,14 @@ using static Flyleaf.FFmpeg.Raw;
 
 namespace SubEdit.Player.WinForms.Playback;
 
-internal sealed partial class FlyleafPlaybackEngine
+internal interface IDiagnosticsMediaProvider
 {
-    internal VideoFileProperties? TryCaptureDiagnosticsProperties()
+    VideoFileProperties? TryCaptureDiagnosticsProperties();
+}
+
+internal sealed partial class FlyleafPlaybackEngine : IDiagnosticsMediaProvider
+{
+    public VideoFileProperties? TryCaptureDiagnosticsProperties()
     {
         if (_dispatcher is { InvokeRequired: true })
             throw new InvalidOperationException("Diagnostics must be captured on the playback owner thread.");
@@ -25,7 +30,7 @@ internal static class PlaybackDiagnostics
     internal static DiagnosticMediaInfo Capture(IPlaybackEngine playback, string? path, string decodingMode)
     {
         if (!playback.IsMediaOpen) return new(false);
-        var properties = (playback as FlyleafPlaybackEngine)?.TryCaptureDiagnosticsProperties();
+        var properties = (playback as IDiagnosticsMediaProvider)?.TryCaptureDiagnosticsProperties();
         var info = playback.AreTracksReady ? playback.MediaInfo : null;
         var audio = playback.AudioTracks.FirstOrDefault(track => track.Id == playback.ActiveAudioTrackId);
         var audioName = audio is { HasDetails: true }
@@ -46,21 +51,39 @@ internal static class PlaybackDiagnostics
 
     internal static IReadOnlyList<DiagnosticLibrary> CaptureFfmpegVersions()
     {
-        var libraries = new List<DiagnosticLibrary>();
-        if (!FlyleafLib.Engine.IsLoaded)
+        if (!FlyleafBootstrap.IsFFmpegMainLoaded)
         {
-            foreach (var name in new[] { "FFmpeg", "avcodec", "avformat", "avutil", "avfilter", "swresample", "swscale" })
-                libraries.Add(new(name, null));
-            return libraries.AsReadOnly();
+            return EmptyFfmpegVersions();
         }
+
+        return CaptureLoadedFfmpegVersions(includeFilters: FlyleafBootstrap.IsInitialized);
+    }
+
+    private static IReadOnlyList<DiagnosticLibrary> EmptyFfmpegVersions()
+    {
+        var libraries = new List<DiagnosticLibrary>();
+        foreach (var name in new[] { "FFmpeg", "avcodec", "avformat", "avutil", "avfilter", "swresample", "swscale" })
+            libraries.Add(new(name, null));
+        return libraries.AsReadOnly();
+    }
+
+    private static IReadOnlyList<DiagnosticLibrary> CaptureLoadedFfmpegVersions(bool includeFilters)
+    {
+        var libraries = new List<DiagnosticLibrary>();
         try { libraries.Add(new("FFmpeg", av_version_info(), "runtime build")); }
         catch (Exception) { libraries.Add(new("FFmpeg", null)); }
         Add("avcodec", avcodec_version);
         Add("avformat", avformat_version);
         Add("avutil", avutil_version);
-        Add("avfilter", avfilter_version);
+        if (includeFilters)
+            Add("avfilter", avfilter_version);
+        else
+            libraries.Add(new("avfilter", null));
         Add("swresample", swresample_version);
-        Add("swscale", swscale_version);
+        if (includeFilters)
+            Add("swscale", swscale_version);
+        else
+            libraries.Add(new("swscale", null));
         return libraries.AsReadOnly();
 
         void Add(string name, Func<uint> read)

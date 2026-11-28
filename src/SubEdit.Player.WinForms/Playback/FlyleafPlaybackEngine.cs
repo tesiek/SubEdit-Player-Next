@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using FlyleafLib.MediaFramework.MediaFrame;
 using FlyleafLib.MediaPlayer;
 using SubEdit.Player.Core.Configuration;
 using SubEdit.Player.Core.Playback;
@@ -7,8 +8,140 @@ using FlyleafStatus = FlyleafLib.MediaPlayer.Status;
 
 namespace SubEdit.Player.WinForms.Playback;
 
-internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbeddedTextSubtitleSource
+internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbeddedTextSubtitleSource, IPlaybackEngineCapabilities
 {
+    public bool RequiresM2tsNearEndSeekGuard => true;
+
+    public bool IsStatisticsOverlayVisible => _isStatisticsOverlayVisible;
+
+    public bool TryApplyVideoDecodingModeInPlace() => false;
+
+    public void ToggleStatisticsOverlay()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _isStatisticsOverlayVisible = !_isStatisticsOverlayVisible;
+        if (FlyleafLib.Engine.Config is not null)
+        {
+            FlyleafLib.Engine.Config.UIRefresh = _isStatisticsOverlayVisible;
+        }
+    }
+
+    public void HideStatisticsOverlay()
+    {
+        if (_isStatisticsOverlayVisible)
+        {
+            ToggleStatisticsOverlay();
+        }
+    }
+
+    public PlaybackDebugOverlayData? GetDebugOverlayData(bool isFullScreen)
+    {
+        if (_disposed || !_isStatisticsOverlayVisible)
+        {
+            return null;
+        }
+
+        uint framesDisplayed = _player.Video.FramesDisplayed;
+        uint framesDropped = _player.Video.FramesDropped;
+        if (_player.IsPlaying && _player.Renderer?.SwapChain is not null)
+        {
+            try
+            {
+                (framesDisplayed, framesDropped) = _player.FramesDisplayedDropped();
+            }
+            catch
+            {
+                // SwapChain frame statistics can be transiently unavailable during resize.
+            }
+        }
+
+        var bufferedTicks = _player.MainDemuxer?.BufferedDuration ?? _player.BufferedDuration;
+        var deinterlaceField = _player.Video.IsOpened && _player.Renderer is not null
+            ? _player.Renderer.FieldType.ToString()
+            : "Progressive";
+        var subsText = (_player.Subtitles.SubsText ?? string.Empty)
+            .Replace("\r\n", " ", StringComparison.Ordinal)
+            .Replace('\n', ' ');
+
+        return new PlaybackDebugOverlayData(
+            Url: _mediaPath,
+            PlayerSection: new PlaybackDebugOverlaySection(
+                "Player",
+                [
+                    new("CurTime", FormatDebugTimeSpan(_player.CurTime)),
+                    new("Duration", FormatDebugTimeSpan(_player.Duration)),
+                    new("Buffer", FormatDebugTimeSpan(bufferedTicks)),
+                    new("Status", _player.Status.ToString()),
+                    new("Live", _player.IsLive.ToString()),
+                    new("FullScreen", isFullScreen.ToString()),
+                    new("Recording", _player.IsRecording.ToString()),
+                    new("Reverse Playback", _player.ReversePlayback.ToString()),
+                    new("Deinterlace", _player.Config.Video.DeInterlace.ToString()),
+                    new("Speed", $"x{_player.Speed:0.##}"),
+                    new("Pan Offsets", $"{_player.Config.Video.PanXOffset:0.##}|{_player.Config.Video.PanYOffset:0.##}"),
+                    new("Rotation", _player.Config.Video.Rotation.ToString()),
+                    new("Zoom", _player.Config.Video.Zoom.ToString())
+                ]),
+            AudioSection: new PlaybackDebugOverlaySection(
+                "Audio",
+                [
+                    new("Enabled", _player.Config.Audio.Enabled.ToString()),
+                    new("Opened", _player.Audio.IsOpened.ToString()),
+                    new("Delay", $"{_player.Config.Audio.Delay / 10000} ms"),
+                    new("Volume", $"{_player.Audio.Volume}%"),
+                    new("Mute", _player.Audio.Mute.ToString()),
+                    new("Device", _player.Audio.Device?.ToString() ?? string.Empty),
+                    new("Codec", _player.Audio.Codec ?? string.Empty),
+                    new("Channels", _player.Audio.Channels.ToString()),
+                    new("Channel Layout", _player.Audio.ChannelLayout ?? string.Empty),
+                    new("Sample Format", _player.Audio.SampleFormat ?? string.Empty),
+                    new("Sample Rate", $"{_player.Audio.SampleRate:N0} Hz")
+                ]),
+            VideoSection: new PlaybackDebugOverlaySection(
+                "Video",
+                [
+                    new("Enabled", _player.Config.Video.Enabled.ToString()),
+                    new("Opened", _player.Video.IsOpened.ToString()),
+                    new("Codec", _player.Video.Codec ?? string.Empty),
+                    new("Size", $"{_player.Video.Width}x{_player.Video.Height}"),
+                    new("Aspect Ratio", _player.Video.AspectRatio.ToString()),
+                    new("Pixel Format", _player.Video.PixelFormat ?? string.Empty),
+                    new("Color Format", _player.Video.ColorFormat ?? string.Empty),
+                    new("Fps", $"{_player.Video.FPS:F2}"),
+                    new("Total Frames", $"{_player.Video.FramesTotal:N0}"),
+                    new("Deinterlace", deinterlaceField),
+                    new("Super Resolution", (_player.Renderer?.SuperResolution ?? false).ToString()),
+                    new("Acceleration", _player.Video.VideoAcceleration.ToString()),
+                    new("Processor", _player.Renderer?.VideoProcessor.ToString() ?? string.Empty)
+                ]),
+            SubtitlesSection: new PlaybackDebugOverlaySection(
+                "Subtitles",
+                [
+                    new("Enabled", _player.Config.Subtitles.Enabled.ToString()),
+                    new("Opened", _player.Subtitles.IsOpened.ToString()),
+                    new("Delay", $"{_player.Config.Subtitles.Delay / 10000} ms"),
+                    new("Codec", _player.Subtitles.Codec ?? string.Empty),
+                    new("Subs Text", subsText)
+                ]),
+            StatsSection: new PlaybackDebugOverlaySection(
+                "Stats",
+                [
+                    new("Fps", $"{_player.Video.FPSCurrent:F2}"),
+                    new("Frames Displayed", $"{framesDisplayed:N0}"),
+                    new("Frames Dropped", $"{framesDropped:N0}"),
+                    new("BitRate", $"{_player.BitRate:N0} Kbps"),
+                    new("BitRate (Video)", $"{_player.Video.BitRate:N0} Kbps"),
+                    new("BitRate (Audio)", $"{_player.Audio.BitRate:N0} Kbps")
+                ]));
+    }
+
+    private static string FormatDebugTimeSpan(long ticks) =>
+        TimeSpan.FromTicks(Math.Max(0, ticks)).ToString(@"hh\:mm\:ss\.fff");
+
     static FlyleafPlaybackEngine()
     {
         FixRendererSubtitleBlendState();
@@ -27,6 +160,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
     private double _speed = 1.0;
     private readonly Func<VideoDecodingMode> _videoDecodingModeProvider;
     private bool _tracksReady;
+    private bool _isStatisticsOverlayVisible;
     private bool _disposed;
     private long _nextSessionId;
     private long _currentSessionId;
@@ -36,12 +170,15 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         int initialVolume = 100,
         Func<VideoDecodingMode>? videoDecodingModeProvider = null)
     {
+        FlyleafBootstrap.EnsureInitialized();
         _dispatcher = dispatcher;
         _videoDecodingModeProvider = videoDecodingModeProvider ?? (() => VideoDecodingMode.Automatic);
         _player = new FlyleafPlayer();
         _player.Config.Player.AutoPlay = false;
+        _player.Config.Player.Stats = true;
         _player.Config.Subtitles.SearchLocal = false;
         _player.Config.Subtitles.SearchOnline = false;
+        _player.Config.Subtitles.Parser = ParseEmbeddedSubtitle;
         _volumePercent = Math.Clamp(initialVolume, 0, 100);
         ApplyVolume();
 
@@ -51,6 +188,19 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
     }
 
     internal FlyleafPlayer Player => _player;
+
+    private static void ParseEmbeddedSubtitle(SubtitlesFrame frame)
+    {
+        // FFmpeg delivers the ASS Text field after the eight packet fields.
+        var fields = frame.text.Split(',', 9);
+        if (fields.Length != 9)
+        {
+            ParseSubtitles.Parse(frame);
+            return;
+        }
+
+        frame.text = EmbeddedSubtitleMarkup.FromAssEvents(fields[8].Trim());
+    }
 
     public bool IsMediaOpen => _mediaPath is not null;
 
@@ -783,6 +933,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
             return;
         }
 
+        HideStatisticsOverlay();
         _disposed = true;
         Interlocked.Exchange(ref _currentSessionId, 0);
         _playPendingAfterEndedReset = false;
@@ -859,7 +1010,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         }
     }
 
-    private static bool IsMpegProgramStream(string path)
+    internal static bool IsMpegProgramStream(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
@@ -1010,7 +1161,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         return null;
     }
 
-    private static string? FormatLanguage(FlyleafLib.Language? language, Dictionary<string, string>? metadata, string? clpiLanguageCode = null)
+    internal static string? FormatLanguage(FlyleafLib.Language? language, Dictionary<string, string>? metadata, string? clpiLanguageCode = null)
     {
         // 1. Jeśli przekazano wiarygodny kod języka z pliku Blu-ray .clpi (np. "pol", "eng", "spa")
         if (!string.IsNullOrWhiteSpace(clpiLanguageCode) && !string.Equals(clpiLanguageCode, "und", StringComparison.OrdinalIgnoreCase))

@@ -35,7 +35,9 @@ public sealed class OptionsDialogLayout : UserControl
     internal int MeasurePreferredClientWidth(int minimumClientWidth) =>
         Math.Max(CompositionWidth + 4 * Inset + Chrome.Width + UiDesignTokens.Pixels(30, DeviceDpi), Math.Max(minimumClientWidth,
         Math.Max(UiDesignTokens.Pixels(650, DeviceDpi),
-            Math.Max(Pages.SelectMany(p => Descendants(p.Page)).OfType<Label>().Select(l => TextRenderer.MeasureText(l.Text, OptionsMeasureContext.FontOf(l)).Width).DefaultIfEmpty(0).Max(),
+            Math.Max(Pages.SelectMany(p => Descendants(p.Page)).OfType<Label>()
+                .Where(label => label is not NativeOptionList.OptionCaption { WrapToAvailableWidth: true })
+                .Select(label => TextRenderer.MeasureText(label.Text, OptionsMeasureContext.FontOf(label)).Width).DefaultIfEmpty(0).Max(),
                 Pages.SelectMany(p => Descendants(p.Page)).OfType<AdaptiveSettingsRow>().Select(row => row.PreferredContentWidth).DefaultIfEmpty(0).Max()) + 4 * Inset + Chrome.Width + UiDesignTokens.Pixels(30, DeviceDpi))));
     private int CompositionWidth=>Pages.SelectMany(p=>Descendants(p.Page)).OfType<SettingsComposition>().Select(c=>c.PreferredContentWidth).DefaultIfEmpty(0).Max();
     private static IEnumerable<Control> Descendants(Control parent)

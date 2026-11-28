@@ -1,9 +1,23 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using SubEdit.Player.Core.Configuration;
+using SubEdit.Player.WinForms.Playback;
+
 namespace SubEdit.Player.WinForms;
 
 public partial class Form1
 {
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal Func<IWin32Window, bool>? ConfirmVideoEngineRestartOverride { get; set; }
+
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal Action? RestartApplicationOverride { get; set; }
+
     private void ShowEditorOptionsDialog()
     {
+        _pendingEngineRestart = false;
         using var dialog = new EditorOptionsDialog(
             _settings.Editor,
             _settings.Editing,
@@ -30,10 +44,16 @@ public partial class Form1
         dialog.ApplyRequested += (_, _) => ApplyOptions(dialog);
         dialog.ShowForOwner(this);
         RememberOptionsTab(dialog.SelectedTabIndex);
+        if (_pendingEngineRestart)
+        {
+            _pendingEngineRestart = false;
+            RestartApplicationForEngineChange();
+        }
     }
 
-    private void ApplyOptions(EditorOptionsDialog dialog)
+    internal void ApplyOptions(EditorOptionsDialog dialog)
     {
+        var previousDecodingMode = _settings.Playback.VideoDecodingMode;
         _settings.Editor = dialog.CreateEditorSettings();
         _settings.Editing = dialog.CreateEditingSettings();
         _settings.SubtitlePlayback = dialog.CreateSubtitlePlaybackSettings();
@@ -44,6 +64,8 @@ public partial class Form1
         _settings.Playback.PauseOnDeactivate = dialog.SelectedPauseOnDeactivate;
         _settings.Playback.ExitFullscreenWhenPlaybackEnds = dialog.SelectedExitFullscreenWhenPlaybackEnds;
         _settings.Playback.VideoDecodingMode = dialog.SelectedVideoDecodingMode;
+        _settings.Playback.MpvOsdOverlayMode = dialog.SelectedMpvOsdOverlayMode;
+        ApplyVideoRenderingProfile(dialog);
         _settings.InformationOsd = dialog.CreateInformationOsdSettings();
         _settings.SubtitleFontName = dialog.SelectedSubtitleFontName;
         _settings.SubtitleFontSize = dialog.SelectedSubtitleFontSize;
@@ -62,15 +84,144 @@ public partial class Form1
         _settings.SubtitleMarginBottom = dialog.SelectedSubtitleMarginBottom;
         _settings.PositionSubtitlesRelativeToVideoFrame = dialog.SelectedPositionSubtitlesRelativeToVideoFrame;
         _settings.LastOptionsTabIndex = dialog.SelectedTabIndex;
+
+        if (previousDecodingMode != _settings.Playback.VideoDecodingMode &&
+            _playback is IPlaybackEngineCapabilities capabilities &&
+            capabilities.TryApplyVideoDecodingModeInPlace() &&
+            _currentVideoPath is not null)
+        {
+            UpdateMediaDetails();
+        }
+
         ApplyOverlaySettings();
         if (!CanShowInformationOsd())
         {
             ClearInformationOsd();
         }
+        else
+        {
+            UpdateOverlayVisibility();
+        }
         LayoutFullScreenControls();
         ApplyEditorSettings();
         RefreshSubtitleDocument();
+
+        if (dialog.SelectedVideoEngine != _activeVideoEngine)
+        {
+            if (ConfirmVideoEngineRestart(dialog))
+            {
+                _settings.Playback.VideoEngine = dialog.SelectedVideoEngine;
+                _pendingEngineRestart = true;
+                if (dialog.Visible && dialog.DialogResult == DialogResult.None)
+                {
+                    dialog.DialogResult = DialogResult.OK;
+                }
+            }
+            else
+            {
+                _pendingEngineRestart = false;
+                _settings.Playback.VideoEngine = _activeVideoEngine;
+                dialog.SetSelectedVideoEngine(_activeVideoEngine);
+                if (dialog.Visible && dialog.DialogResult == DialogResult.OK)
+                {
+                    dialog.DialogResult = DialogResult.None;
+                }
+            }
+        }
+        else
+        {
+            _pendingEngineRestart = false;
+            _settings.Playback.VideoEngine = _activeVideoEngine;
+        }
+
         SaveSettingsOrShowWarning();
+    }
+
+    private void ApplyVideoRenderingProfile(EditorOptionsDialog dialog)
+    {
+        var previous = _settings.Playback.MpvGpuProfile;
+        var selected = dialog.SelectedMpvGpuProfile;
+        if (selected == previous)
+        {
+            return;
+        }
+
+        if (_playback is IVideoRenderingProfileControl renderer && !renderer.TryApplyRenderingProfile(selected))
+        {
+            dialog.SetSelectedMpvGpuProfile(previous);
+            MessageBox.Show(dialog.Visible ? dialog : this,
+                "Nie udało się zastosować profilu renderowania libmpv.",
+                "SubEdit", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        _settings.Playback.MpvGpuProfile = selected;
+    }
+
+    private bool ConfirmVideoEngineRestart(EditorOptionsDialog dialog)
+    {
+        IWin32Window owner = dialog.Visible ? dialog : this;
+        if (ConfirmVideoEngineRestartOverride is { } customConfirm)
+        {
+            return customConfirm(owner);
+        }
+
+        using var restartDialog = new QuestionDialog(
+            "Zmiana silnika odtwarzania wideo wymaga ponownego uruchomienia programu.\r\n" +
+            "Czy zrestartować program teraz?",
+            includeCancel: false,
+            yesText: "OK",
+            noText: "Anuluj");
+        return restartDialog.ShowDialog(owner) == DialogResult.Yes;
+    }
+
+    private void RestartApplicationForEngineChange()
+    {
+        if (!ConfirmSubtitleChanges())
+        {
+            _settings.Playback.VideoEngine = _activeVideoEngine;
+            SaveSettingsOrShowWarning();
+            return;
+        }
+
+        _subtitleChangesConfirmedForRestart = true;
+        SaveWindowSettings();
+        if (RestartApplicationOverride is { } customRestart)
+        {
+            customRestart();
+            Close();
+            return;
+        }
+
+        try
+        {
+            var executablePath = Environment.ProcessPath ?? Application.ExecutablePath;
+            if (!string.IsNullOrWhiteSpace(executablePath))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = executablePath,
+                    WorkingDirectory = AppContext.BaseDirectory,
+                    UseShellExecute = true
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Failed to start new process for engine restart: {ex.Message}");
+            _subtitleChangesConfirmedForRestart = false;
+            _settings.Playback.VideoEngine = _activeVideoEngine;
+            SaveSettingsOrShowWarning();
+            MessageBox.Show(
+                this,
+                "Nie udało się ponownie uruchomić programu.",
+                "SubEdit",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return;
+        }
+
+        Close();
     }
 
     private void ApplyOverlaySettings()

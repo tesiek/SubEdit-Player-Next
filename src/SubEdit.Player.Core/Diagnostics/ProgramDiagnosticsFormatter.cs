@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace SubEdit.Player.Core.Diagnostics;
 
@@ -35,7 +36,7 @@ public static class ProgramDiagnosticsFormatter
         foreach (var library in snapshot.Libraries)
         {
             var details = Clean(library.Details);
-            Field(Value(library.Name), VersionValue(library.Version)
+            Field(Value(library.Name), LibraryVersionValue(library.Version)
                 + (details.Length == 0 ? "" : $" [{details}]"));
         }
 
@@ -126,6 +127,28 @@ public static class ProgramDiagnosticsFormatter
         var cleaned = Clean(value);
         return cleaned.Length == 0 || cleaned.Equals("unknown", StringComparison.OrdinalIgnoreCase)
             ? Unavailable : cleaned;
+    }
+
+    private static string LibraryVersionValue(string? value)
+    {
+        var version = VersionValue(value);
+        // Remove only Git hash tokens; retain other build metadata and prerelease labels.
+        var plus = version.IndexOf('+');
+        if (plus >= 0)
+        {
+            var tokens = version[(plus + 1)..].Split('.');
+            var retained = new List<string>();
+            for (var i = 0; i < tokens.Length; i++)
+            {
+                if (tokens[i] == "commit" && i + 1 < tokens.Length
+                    && Regex.IsMatch(tokens[i + 1], @"\A[0-9a-fA-F]{7,40}\z"))
+                    i++;
+                else if (!Regex.IsMatch(tokens[i], @"\A[0-9a-fA-F]{7,40}\z"))
+                    retained.Add(tokens[i]);
+            }
+            version = version[..plus] + (retained.Count == 0 ? "" : "+" + string.Join('.', retained));
+        }
+        return Regex.Replace(version, @"-g[0-9a-fA-F]{7,40}(?=-|$)", "");
     }
 
     private static string VersionValue(string? value)

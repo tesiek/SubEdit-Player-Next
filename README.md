@@ -4,13 +4,17 @@ Odtwarzacz filmów i edytor napisów dla Windows. Łączy oglądanie filmu z pop
 
 ## Pochodzenie projektu
 
-Projekt nie powstałby bez oryginalnego SubEdit-Playera i pracy Artura Sikory, któremu należy się uznanie za stworzenie programu będącego przez wiele lat ważnym narzędziem polskiej społeczności napisowej. Powstał jako współczesna kontynuacja jego koncepcji, sposobu pracy i rozwiązań interfejsu. Zachowuje nawiązania do jego sposobu obsługi, korzystając ze współczesnego silnika odtwarzania.
+Projekt nie powstałby bez oryginalnego SubEdit-Playera i pracy Artura Sikory, któremu należy się uznanie za stworzenie programu będącego przez wiele lat ważnym narzędziem polskiej społeczności napisowej. Powstał jako współczesna kontynuacja jego koncepcji, sposobu pracy i rozwiązań interfejsu. Zachowuje nawiązania do jego sposobu obsługi, korzystając ze współczesnych silników odtwarzania.
 
 [Strona oryginalnego SubEdit-Playera](https://subedit.com.pl)
 
 ## Najważniejsze możliwości
 
-- Odtwarzanie popularnych plików wideo, m.in. MKV, MP4 i AVI, z dekodowaniem sprzętowym lub programowym.
+Poniższy opis dotyczy wersji 1.2.0. Historię zmian i daty publicznych wydań podaje [changelog](CHANGELOG.md).
+
+- Odtwarzanie popularnych plików wideo, m.in. MKV, MP4 i AVI, z dekodowaniem sprzętowym lub programowym oraz wyborem silnika odtwarzania (**libmpv** lub **Flyleaf**).
+- Cztery profile renderowania obrazu w libmpv: Szybki (domyślny), Zbalansowany, Wysoka jakość i Najwyższa jakość. Profil renderowania i tryb dekodowania wybiera się osobno.
+- Dwa tryby renderowania OSD i napisów: natywny Direct3D 11 (Tryb B, domyślny w libmpv) i warstwa WinForms (Tryb A, dostępny w obu silnikach).
 - Widok filmu z edytorem napisów oraz tryb pełnoekranowy.
 - Dokładne przewijanie, nawigacja klatka po klatce i odtwarzanie od bieżącego napisu.
 - Regulacja prędkości od 0,25× do 4,00× oraz powiększanie i przesuwanie obrazu.
@@ -62,7 +66,7 @@ W systemie Windows z zainstalowanym **.NET 10 SDK** uruchom w głównym katalogu
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Build-SubEdit.ps1 -c Release
 ```
 
-Rozwiązanie znajduje się w `SubEdit.Player.slnx`. Kod aplikacji jest napisany w C# i korzysta z Windows Forms. Odtwarzanie zapewniają Flyleaf i FFmpeg, a edytor tekstu wykorzystuje Scintilla.NET.
+Rozwiązanie znajduje się w `SubEdit.Player.slnx`. Kod aplikacji jest napisany w C# i korzysta z Windows Forms. Odtwarzanie zapewniają silniki Flyleaf (z FFmpeg) oraz libmpv (`MPV\libmpv-2.dll`), a edytor tekstu wykorzystuje Scintilla.NET.
 
 ### Flyleaf / FFmpeg
 
@@ -82,9 +86,10 @@ Komponenty zewnętrzne zachowują własne licencje:
 
 | Komponent | Licencja |
 |---|---|
+| libmpv v0.42.0 dla Windows x64 | LGPLv3 według klasyfikacji upstream dla gotowej binarki. Archiwum zawiera także tekst LGPL 2.1. |
 | FlyleafLib — lokalnie zmodyfikowany | [LGPL-3.0-or-later](third_party/FlyleafLib/LICENSE.txt) |
 | Flyleaf.FFmpeg.Bindings | LGPL-3.0-or-later, według metadanych używanego pakietu |
-| Dołączony build FFmpeg | GPL w wersji 3 lub nowszej, według informacji raportowanej przez biblioteki |
+| Dołączone biblioteki FFmpeg dla Flyleaf | GPL w wersji 3 lub nowszej, według informacji raportowanej przez biblioteki |
 | Scintilla.NET (Scintilla5.NET) — lokalnie zmodyfikowana warstwa .NET | [MIT](third_party/Scintilla.NET/LICENSE) |
 | Natywne Scintilla i Lexilla | [Licencja projektu Lexilla, Scintilla i SciTE](https://www.scintilla.org/License.txt) |
 
