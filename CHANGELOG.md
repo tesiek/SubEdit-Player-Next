@@ -4,7 +4,24 @@ Istotne zmiany w SubEdit-Player Next. Daty przy numerach wersji oznaczają daty 
 
 ## [Unreleased]
 
-## [1.2.0] - 2026-11-28
+## [1.2.1] - 2026-12-13
+
+### Added
+
+- Dodano możliwość konwersji otwartych napisów SRT na pozostałe obsługiwane formaty bez konieczności ponownego wczytywania pliku.
+- Dodano opcjonalny podgląd czasu i nazwy rozdziału po najechaniu na pasek przewijania, dostępny w trybie okienkowym i pełnoekranowym dla obu silników odtwarzania.
+
+### Changed
+
+- Po zakończeniu odtwarzania program pozostaje na ostatniej klatce filmu. Ponowne naciśnięcie PLAY rozpoczyna odtwarzanie od początku.
+
+- Odświeżono ikony ścieżki napisów, przypinania okna, pełnego ekranu i głośności.
+
+### Fixed
+
+- Naprawiono niepożądany powrót do początku filmu podczas ciągłego przewijania w przód po osiągnięciu końca pliku.
+
+## [1.2.0]
 
 ### Added
 

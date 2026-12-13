@@ -1,5 +1,6 @@
 using System.Globalization;
 using SubEdit.Player.Core.Configuration;
+using SubEdit.Player.WinForms.Controls;
 
 namespace SubEdit.Player.WinForms;
 
@@ -7,21 +8,39 @@ public partial class Form1
 {
     private void ShowSubtitleConversionDialog()
     {
-        PrepareForSelectionSensitiveSubtitleEdit();
-
         var originalText = _subtitleEditor.Text;
-        if (SubtitleFormatConverter.IsSrtDocument(originalText) ||
-            SubtitleTimingFormatter.Detect(originalText) is not { } sourceFormat)
+        var isSrt = SubtitleFormatConverter.IsSrtDocument(originalText);
+        var sourceFormat = isSrt ? null : SubtitleTimingFormatter.Detect(originalText);
+        if (!isSrt && sourceFormat is null)
         {
             return;
         }
 
-        using var dialog = new SubtitleConversionDialog();
+        using var dialog = new SubtitleConversionDialog(wholeDocument: isSrt);
         if (dialog.ShowDialog(this) != DialogResult.OK)
         {
             return;
         }
 
+        if (isSrt)
+        {
+            var convertedSrt = SubtitleFormatConverter.ConvertSrt(
+                originalText, dialog.SelectedFormat, GetVideoFrameRate(), out var invalidLine);
+            if (invalidLine is { } line)
+            {
+                MessageBox.Show(this,
+                    $"Nie można odczytać bloku SRT w linii {line}. Konwersja została anulowana, aby zachować tekst.",
+                    "Konwersja formatu napisów", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            PrepareForSelectionSensitiveSubtitleEdit();
+            ApplySubtitleConversion(originalText, convertedSrt, dialog.SelectedFormat,
+                _subtitleEditor.CaptureViewState());
+            return;
+        }
+
+        PrepareForSelectionSensitiveSubtitleEdit();
         var (firstLine, lastLine) = GetSubtitleConversionLineRange(dialog.SelectedScope);
         var viewState = _subtitleEditor.CaptureViewState();
         var currentLine = viewState.Line;
@@ -59,26 +78,20 @@ public partial class Form1
         var framesPerSecond = GetVideoFrameRate();
         var hasUnsortedCues = SubtitleFormatConverter.HasUnsortedCues(
             text,
-            sourceFormat,
+            sourceFormat!.Value,
             framesPerSecond,
             firstLine,
             lastLine);
         var convertedText = SubtitleFormatConverter.Convert(
             text,
-            sourceFormat,
+            sourceFormat!.Value,
             dialog.SelectedFormat,
             framesPerSecond,
             firstLine,
             lastLine);
 
-        if (convertedText != originalText)
-        {
-            _subtitleEditor.ApplyFullDocumentEdit(convertedText, viewState with { Line = currentLine, Column = currentColumn });
-        }
-
-        _settings.ActiveSubtitleFormat = dialog.SelectedFormat.ToString();
-        UpdateActiveSubtitleFormatIndicator();
-        _subtitleEditor.Focus();
+        ApplySubtitleConversion(originalText, convertedText, dialog.SelectedFormat,
+            viewState with { Line = currentLine, Column = currentColumn });
 
         if (hasUnsortedCues)
         {
@@ -89,6 +102,19 @@ public partial class Form1
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
         }
+    }
+
+    private void ApplySubtitleConversion(string originalText, string convertedText,
+        SubtitleTimingFormat targetFormat, SubtitleEditorViewState viewState)
+    {
+        if (convertedText != originalText)
+        {
+            _subtitleEditor.ApplyFullDocumentEdit(convertedText, viewState);
+        }
+
+        _settings.ActiveSubtitleFormat = targetFormat.ToString();
+        UpdateActiveSubtitleFormatIndicator();
+        _subtitleEditor.Focus();
     }
 
     private void ShowSubtitleCorrectionDialog()

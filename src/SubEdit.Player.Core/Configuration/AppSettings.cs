@@ -199,6 +199,7 @@ public sealed class PlaybackSettings
     public VideoDecodingMode VideoDecodingMode { get; set; } = VideoDecodingMode.Automatic;
     public int UserSeekBackwardSeconds { get; set; } = 3;
     public int UserSeekForwardSeconds { get; set; } = 3;
+    public bool ShowSeekBarHoverPreview { get; set; }
     public bool PauseOnMinimize { get; set; } = true;
     public bool PauseWhenDialogDisplayed { get; set; }
     public bool PauseOnDeactivate { get; set; }

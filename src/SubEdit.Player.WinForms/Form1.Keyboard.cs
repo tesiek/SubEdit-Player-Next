@@ -1,9 +1,34 @@
 using System.Windows.Forms;
+using SubEdit.Player.Core.Playback;
 
 namespace SubEdit.Player.WinForms;
 
 public partial class Form1
 {
+    private void QueueKeyboardForwardSeek(Message message, Keys keyData, long offset)
+    {
+        var key = keyData & Keys.KeyCode;
+        if (key == _forwardSeekKeyAtEnd)
+        {
+            // Bit 30 of WM_KEYDOWN and WM_SYSKEYDOWN describes the previous key state.
+            if ((message.LParam.ToInt64() & 0x40000000) != 0)
+            {
+                return;
+            }
+
+            _forwardSeekKeyAtEnd = Keys.None;
+        }
+
+        _lastForwardSeekKey = key;
+        if (_playback.State == PlaybackState.Ended)
+        {
+            _forwardSeekKeyAtEnd = key;
+            return;
+        }
+
+        QueuePreciseSeekWithAccumulatedOsd(offset);
+    }
+
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (keyData == (Keys.Control | Keys.O))
@@ -359,7 +384,7 @@ public partial class Form1
 
         if (keyData == (Keys.Control | Keys.OemCloseBrackets))
         {
-            QueuePreciseSeekWithAccumulatedOsd(5_000);
+            QueueKeyboardForwardSeek(msg, keyData, 5_000);
             return true;
         }
 
@@ -395,7 +420,7 @@ public partial class Form1
 
         if (keyData == (Keys.Alt | Keys.Right))
         {
-            SeekUserForward();
+            QueueKeyboardForwardSeek(msg, keyData, Math.Max(1L, _settings.Playback.UserSeekForwardSeconds) * 1_000);
             return true;
         }
 
@@ -473,13 +498,13 @@ public partial class Form1
 
         if (CanUsePlayerOnlyShortcut() && keyData == Keys.Right)
         {
-            QueuePreciseSeekWithAccumulatedOsd(5_000);
+            QueueKeyboardForwardSeek(msg, keyData, 5_000);
             return true;
         }
 
         if (CanUsePlayerOnlyShortcut() && keyData == Keys.Up)
         {
-            QueuePreciseSeekWithAccumulatedOsd(60_000);
+            QueueKeyboardForwardSeek(msg, keyData, 60_000);
             return true;
         }
 
@@ -575,7 +600,7 @@ public partial class Form1
 
         if (CanUsePlayerOnlyShortcut() && keyData == Keys.NumPad3)
         {
-            QueuePreciseSeekWithAccumulatedOsd(5_000);
+            QueueKeyboardForwardSeek(msg, keyData, 5_000);
             return true;
         }
 

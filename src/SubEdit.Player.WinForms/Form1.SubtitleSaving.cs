@@ -21,7 +21,7 @@ public partial class Form1
 
     private void TryAutoSaveSubtitle()
     {
-        if (!_isSubtitleDirty || string.IsNullOrWhiteSpace(_currentSubtitlePath))
+        if (!_isSubtitleDirty || string.IsNullOrWhiteSpace(_currentSubtitlePath) || SubtitleSaveRequiresNewPath())
         {
             return;
         }
@@ -31,7 +31,7 @@ public partial class Form1
 
     private bool TrySaveSubtitle()
     {
-        if (string.IsNullOrWhiteSpace(_currentSubtitlePath))
+        if (string.IsNullOrWhiteSpace(_currentSubtitlePath) || SubtitleSaveRequiresNewPath())
         {
             return TrySaveSubtitleAs();
         }
@@ -99,25 +99,35 @@ public partial class Form1
         }
     }
 
+    private bool SubtitleSaveRequiresNewPath() =>
+        _savedSubtitleIsSrt != SubtitleFormatConverter.IsSrtDocument(_subtitleEditor.Text);
+
+    private string GetSubtitleSaveAsInitialPath()
+    {
+        var path = _currentSubtitlePath ?? _suggestedSubtitleSavePath ?? "Napisy.txt";
+        if (!SubtitleSaveRequiresNewPath())
+        {
+            return path;
+        }
+
+        var extension = _savedSubtitleIsSrt ? ".txt" : ".srt";
+        return string.Equals(Path.GetExtension(path), extension, StringComparison.OrdinalIgnoreCase)
+            ? Path.ChangeExtension(path, $".converted{extension}")
+            : Path.ChangeExtension(path, extension);
+    }
+
     private bool TrySaveSubtitleAs()
     {
+        var initialPath = GetSubtitleSaveAsInitialPath();
         using var dialog = new SaveFileDialog
         {
             Filter = "Pliki napisów|*.srt;*.sub;*.txt;*.mpl|Wszystkie pliki|*.*",
-            DefaultExt = Path.GetExtension(_currentSubtitlePath ?? _suggestedSubtitleSavePath ?? "Napisy.txt").TrimStart('.'),
+            DefaultExt = Path.GetExtension(initialPath).TrimStart('.'),
             AddExtension = true,
             Title = "Zapisz plik z napisami",
-            FileName = _currentSubtitlePath is { } path
-                ? Path.GetFileName(path)
-                : _suggestedSubtitleSavePath is { } suggestedPath
-                    ? Path.GetFileName(suggestedPath)
-                    : "Napisy.txt"
+            FileName = Path.GetFileName(initialPath),
+            InitialDirectory = Path.GetDirectoryName(initialPath) ?? string.Empty
         };
-        var initialPath = _currentSubtitlePath ?? _suggestedSubtitleSavePath;
-        if (!string.IsNullOrWhiteSpace(initialPath))
-        {
-            dialog.InitialDirectory = Path.GetDirectoryName(initialPath);
-        }
 
         if (dialog.ShowDialog(this) == DialogResult.OK)
         {
@@ -134,6 +144,7 @@ public partial class Form1
             var encoding = _subtitleEncoding ?? new UTF8Encoding(false);
             SubtitleFileWriter.Write(subtitlePath, _subtitleEditor.Text, encoding, CreateSubtitleBackup);
             _currentSubtitlePath = subtitlePath;
+            _savedSubtitleIsSrt = SubtitleFormatConverter.IsSrtDocument(_subtitleEditor.Text);
             _suggestedSubtitleSavePath = null;
             _subtitleEncoding = encoding;
             _savedSubtitleEncoding = encoding;

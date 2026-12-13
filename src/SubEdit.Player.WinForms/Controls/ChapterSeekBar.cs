@@ -1,3 +1,5 @@
+using SubEdit.Player.Core.Playback;
+
 namespace SubEdit.Player.WinForms;
 
 internal enum SeekBarInteractionState
@@ -18,6 +20,24 @@ internal sealed class ChapterSeekBar : Control
     private int _maximum = 100;
     private int _value;
     private long _durationMilliseconds;
+    private SeekBarHoverCard? _hoverCard;
+    private bool _showHoverPreview;
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal bool ShowHoverPreview
+    {
+        get => _showHoverPreview;
+        set
+        {
+            _showHoverPreview = value;
+            if (!value) _hoverCard?.Hide();
+        }
+    }
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal bool HoverPreviewFullScreen { get; set; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal IReadOnlyList<PlaybackChapter> HoverChapters { get; set; } = [];
     private IReadOnlyList<long> _chapterMarkers = Array.Empty<long>();
     private SeekBarInteractionState _interactionState = SeekBarInteractionState.Idle;
     private Rectangle _dragBox;
@@ -144,6 +164,11 @@ internal sealed class ChapterSeekBar : Control
         set
         {
             var boundedValue = Math.Max(0, value);
+            if (boundedValue == 0)
+            {
+                _hoverCard?.Hide();
+                HoverChapters = [];
+            }
             if (_durationMilliseconds == boundedValue)
             {
                 return;
@@ -191,8 +216,35 @@ internal sealed class ChapterSeekBar : Control
         base.OnMouseDown(e);
     }
 
+    internal event EventHandler? HoverPreviewShown;
+
+    internal IntPtr VisibleHoverCardHandle =>
+        _hoverCard is { Visible: true, IsHandleCreated: true } card ? card.Handle : IntPtr.Zero;
+
+    internal void HideHoverPreview() => _hoverCard?.Hide();
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        _hoverCard?.Hide();
+        base.OnMouseLeave(e);
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        if (!Visible) _hoverCard?.Hide();
+        base.OnVisibleChanged(e);
+    }
+
+    protected override void OnParentChanged(EventArgs e)
+    {
+        _hoverCard?.Hide();
+        base.OnParentChanged(e);
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
+        if (_showHoverPreview) UpdateHoverPreview(e.Location);
+
         if (_interactionState == SeekBarInteractionState.Pressed)
         {
             if (!_dragBox.Contains(e.Location))
@@ -247,6 +299,7 @@ internal sealed class ChapterSeekBar : Control
 
     internal void CancelInteraction()
     {
+        _hoverCard?.Hide();
         if (_interactionState == SeekBarInteractionState.Idle && !_isCancelled)
         {
             return;
@@ -299,6 +352,7 @@ internal sealed class ChapterSeekBar : Control
     {
         if (disposing)
         {
+            _hoverCard?.Dispose();
             _dragSeekTimer.Dispose();
         }
 
@@ -320,6 +374,7 @@ internal sealed class ChapterSeekBar : Control
     protected override void OnDpiChangedAfterParent(EventArgs e)
     {
         base.OnDpiChangedAfterParent(e);
+        _hoverCard?.Hide();
         Invalidate();
     }
 
@@ -398,13 +453,40 @@ internal sealed class ChapterSeekBar : Control
         return track.Left + (int)Math.Round(Math.Clamp(ratio, 0d, 1d) * track.Width);
     }
 
-    private void SetValueFromX(int x)
+    private double GetTrackRatio(int x)
     {
         var track = GetTrackRectangle();
-        var ratio = track.Width <= 0
-            ? 0d
-            : Math.Clamp((x - track.Left) / (double)track.Width, 0d, 1d);
-        var calculatedValue = _minimum + (int)Math.Round((_maximum - _minimum) * ratio);
+        return Math.Clamp((x - track.Left) / (double)track.Width, 0d, 1d);
+    }
+
+    private void UpdateHoverPreview(Point location)
+    {
+        if (_durationMilliseconds <= 0 || !Visible || !ClientRectangle.Contains(location) ||
+            FindForm() is not { Visible: true, WindowState: not FormWindowState.Minimized } owner)
+        {
+            _hoverCard?.Hide();
+            return;
+        }
+
+        var position = (long)Math.Round(_durationMilliseconds * GetTrackRatio(location.X));
+        var pointer = PointToScreen(location);
+        var bar = RectangleToScreen(ClientRectangle);
+        var screen = Screen.FromPoint(pointer);
+        var area = Rectangle.Intersect(owner.RectangleToScreen(owner.ClientRectangle),
+            HoverPreviewFullScreen ? screen.Bounds : screen.WorkingArea);
+        var below = HoverPreviewFullScreen && Parent is { } transport
+            ? transport.RectangleToScreen(transport.ClientRectangle).Bottom
+            : bar.Bottom;
+        _hoverCard ??= new SeekBarHoverCard();
+        var wasVisible = _hoverCard.Visible;
+        _hoverCard.UpdatePreview(owner, SeekBarHoverCard.FormatCaption(position, HoverChapters),
+            pointer.X, bar.Top, below, area, DeviceDpi);
+        if (!wasVisible && _hoverCard.Visible) HoverPreviewShown?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void SetValueFromX(int x)
+    {
+        var calculatedValue = _minimum + (int)Math.Round((_maximum - _minimum) * GetTrackRatio(x));
         _intendedValue = calculatedValue;
         Value = calculatedValue;
     }

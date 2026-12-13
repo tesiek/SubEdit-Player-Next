@@ -12,7 +12,7 @@ namespace SubEdit.Player.Tests.Playback;
 /// - Ctrl+K ("Przejdź do czasu filmu")
 /// - Boundary Home (target 0) / End (non-M2TS vs M2TS)
 /// - Chapter seek (standard vs EOF normalized fallback)
-/// - Pending/deferred precise flag propagation (Playing -> Pause / PlaybackEnded)
+/// EOF transport behavior is covered against both real engines in PlaybackEofIntegrationTests.
 /// </summary>
 public class AbsoluteSeekPreciseRoutingTests
 {
@@ -59,6 +59,12 @@ public class AbsoluteSeekPreciseRoutingTests
             PositionMilliseconds = positionMilliseconds;
         }
 
+        public void SeekToEnd(long safePositionMilliseconds)
+        {
+            SeekPrecise(safePositionMilliseconds);
+            State = PlaybackState.Ended;
+        }
+
         public void SeekPrecise(long positionMilliseconds)
         {
             SeekLog.Add(("SeekPrecise", positionMilliseconds, null));
@@ -90,13 +96,8 @@ public class AbsoluteSeekPreciseRoutingTests
         public long LastKnownMediaLengthMilliseconds = MediaLength;
         public long StoppedSeekPosition;
         public bool IsStopped;
-        public long? PendingPausedSeekPosition;
-        public bool PendingPausedSeekPrecise;
-        public long? PendingStoppedSeekPosition;
-        public bool PendingStoppedSeekPrecise;
-        public bool ShowVideoEndPosition;
 
-        public void SeekToPosition(long targetPosition, long length, bool showVideoEndPosition = false, bool forward = false, bool precise = false)
+        public void SeekToPosition(long targetPosition, long length, bool forward = false, bool precise = false)
         {
             if (Form1.IsUnsafeManualSeekNearEnd(CurrentVideoPath, targetPosition, length))
             {
@@ -105,7 +106,6 @@ public class AbsoluteSeekPreciseRoutingTests
 
             targetPosition = Form1.NormalizeManualSeekTarget(CurrentVideoPath, targetPosition, length);
             targetPosition = Math.Clamp(targetPosition, 0, length);
-            ShowVideoEndPosition = showVideoEndPosition;
 
             if (IsStopped && Playback.IsMediaOpen)
             {
@@ -131,115 +131,10 @@ public class AbsoluteSeekPreciseRoutingTests
             }
         }
 
-        public void SeekToBoundary(bool toEnd)
+        public void SeekToStart()
         {
             var length = Math.Max(Playback.DurationMilliseconds, LastKnownMediaLengthMilliseconds);
-            if (length <= 0) return;
-
-            if (toEnd)
-            {
-                var endPosition = Form1.NormalizeManualSeekTarget(CurrentVideoPath, length, length);
-                if (Form1.IsUnsafeManualSeekNearEnd(CurrentVideoPath, endPosition, length))
-                {
-                    if (Playback.State == PlaybackState.Playing)
-                    {
-                        Playback.Pause();
-                        IsStopped = false;
-                    }
-                    return;
-                }
-
-                if (Playback.State == PlaybackState.Playing)
-                {
-                    PendingStoppedSeekPosition = null;
-                    PendingStoppedSeekPrecise = false;
-                    PendingPausedSeekPosition = endPosition;
-                    PendingPausedSeekPrecise = true;
-                    ShowVideoEndPosition = true;
-                    Playback.Pause();
-                    IsStopped = false;
-                }
-                else
-                {
-                    SeekToPosition(endPosition, length, showVideoEndPosition: true, precise: true);
-                }
-            }
-            else
-            {
-                SeekToPosition(0, length, precise: true);
-            }
-        }
-
-        public void ApplyPendingSeekAfterPause()
-        {
-            if (PendingStoppedSeekPosition is { } stoppedPosition)
-            {
-                var isPrecise = PendingStoppedSeekPrecise;
-                PendingStoppedSeekPosition = null;
-                PendingStoppedSeekPrecise = false;
-                PendingPausedSeekPosition = null;
-                PendingPausedSeekPrecise = false;
-                IsStopped = true;
-                StoppedSeekPosition = stoppedPosition;
-                SeekToPosition(
-                    stoppedPosition,
-                    Math.Max(Playback.DurationMilliseconds, LastKnownMediaLengthMilliseconds),
-                    showVideoEndPosition: true,
-                    precise: isPrecise);
-                return;
-            }
-
-            if (PendingPausedSeekPosition is { } targetPosition)
-            {
-                var isPrecise = PendingPausedSeekPrecise;
-                PendingPausedSeekPosition = null;
-                PendingPausedSeekPrecise = false;
-                SeekToPosition(
-                    targetPosition,
-                    Math.Max(Playback.DurationMilliseconds, LastKnownMediaLengthMilliseconds),
-                    showVideoEndPosition: true,
-                    precise: isPrecise);
-                IsStopped = false;
-            }
-        }
-
-        public void HandlePlaybackEnded(long? eventSessionId = null)
-        {
-            var sessionId = eventSessionId ?? Playback.SessionId;
-            if (sessionId <= 0 || sessionId != Playback.SessionId || !Playback.IsMediaOpen)
-            {
-                return;
-            }
-
-            if (PendingStoppedSeekPosition is { } pendingStoppedPosition)
-            {
-                var isPrecise = PendingStoppedSeekPrecise;
-                PendingStoppedSeekPosition = null;
-                PendingStoppedSeekPrecise = false;
-                PendingPausedSeekPosition = null;
-                PendingPausedSeekPrecise = false;
-                IsStopped = true;
-                StoppedSeekPosition = pendingStoppedPosition;
-                SeekToPosition(
-                    pendingStoppedPosition,
-                    Math.Max(Playback.DurationMilliseconds, LastKnownMediaLengthMilliseconds),
-                    showVideoEndPosition: true,
-                    precise: isPrecise);
-                return;
-            }
-
-            if (PendingPausedSeekPosition is { } pendingEndFramePosition)
-            {
-                var isPrecise = PendingPausedSeekPrecise;
-                PendingPausedSeekPosition = null;
-                PendingPausedSeekPrecise = false;
-                IsStopped = true;
-                SeekToPosition(
-                    pendingEndFramePosition,
-                    Math.Max(Playback.DurationMilliseconds, LastKnownMediaLengthMilliseconds),
-                    showVideoEndPosition: true,
-                    precise: isPrecise);
-            }
+            SeekToPosition(0, length, precise: true);
         }
 
         public void SeekToChapter(int chapterIndex, long chapterPosition)
@@ -286,39 +181,7 @@ public class AbsoluteSeekPreciseRoutingTests
             SeekToPosition(targetPosition, length, precise: true);
         }
 
-        public void StopPlayback()
-        {
-            PendingPausedSeekPosition = null;
-            PendingPausedSeekPrecise = false;
-            PendingStoppedSeekPosition = null;
-            PendingStoppedSeekPrecise = false;
-            ShowVideoEndPosition = false;
-            Playback.Stop();
-            IsStopped = true;
-            StoppedSeekPosition = 0;
-        }
 
-        public void StepFrame()
-        {
-            PendingPausedSeekPosition = null;
-            PendingPausedSeekPrecise = false;
-            PendingStoppedSeekPosition = null;
-            PendingStoppedSeekPrecise = false;
-            ShowVideoEndPosition = false;
-            Playback.StepFrameForward();
-            IsStopped = false;
-        }
-
-        public void Play()
-        {
-            PendingPausedSeekPosition = null;
-            PendingPausedSeekPrecise = false;
-            PendingStoppedSeekPosition = null;
-            PendingStoppedSeekPrecise = false;
-            ShowVideoEndPosition = false;
-            IsStopped = false;
-            Playback.Play();
-        }
     }
 
     [Fact]
@@ -335,23 +198,6 @@ public class AbsoluteSeekPreciseRoutingTests
         var entry = harness.Playback.SeekLog[0];
         Assert.Equal("SeekPrecise", entry.Method);
         Assert.Equal(45_500, entry.Position);
-    }
-
-    [Fact]
-    public void F04_CtrlK_TargetAtOrExceedingDuration_NonM2ts_NormalizesTo100MsBelowEof_AndRoutesAsPrecise()
-    {
-        var harness = new SimulatedForm1SeekHarness
-        {
-            CurrentVideoPath = "movie.mkv"
-        };
-
-        // User enters 120.0s (exact duration of 120,000ms)
-        harness.ExecuteGoToVideoPosition(120.0);
-
-        Assert.Single(harness.Playback.SeekLog);
-        var entry = harness.Playback.SeekLog[0];
-        Assert.Equal("SeekPrecise", entry.Method);
-        Assert.Equal(119_900, entry.Position); // length - 100 ms
     }
 
     [Fact]
@@ -376,7 +222,7 @@ public class AbsoluteSeekPreciseRoutingTests
             CurrentVideoPath = "movie.mp4"
         };
 
-        harness.SeekToBoundary(toEnd: false);
+        harness.SeekToStart();
 
         Assert.Single(harness.Playback.SeekLog);
         var entry = harness.Playback.SeekLog[0];
@@ -393,105 +239,13 @@ public class AbsoluteSeekPreciseRoutingTests
             IsStopped = true
         };
 
-        harness.SeekToBoundary(toEnd: false);
+        harness.SeekToStart();
 
         Assert.Single(harness.Playback.SeekLog);
         var entry = harness.Playback.SeekLog[0];
         Assert.Equal("SeekPrecise", entry.Method);
         Assert.Equal(0, entry.Position);
         Assert.Equal(0, harness.StoppedSeekPosition);
-    }
-
-    [Fact]
-    public void F04_BoundaryEnd_NonM2ts_PausedOrStopped_RoutesAsPreciseTo100MsBelowEof()
-    {
-        var harness = new SimulatedForm1SeekHarness
-        {
-            CurrentVideoPath = "movie.mp4"
-        };
-        harness.Playback.State = PlaybackState.Paused;
-
-        harness.SeekToBoundary(toEnd: true);
-
-        Assert.Single(harness.Playback.SeekLog);
-        var entry = harness.Playback.SeekLog[0];
-        Assert.Equal("SeekPrecise", entry.Method);
-        Assert.Equal(119_900, entry.Position);
-        Assert.True(harness.ShowVideoEndPosition);
-    }
-
-    [Fact]
-    public void F04_BoundaryEnd_NonM2ts_Playing_DefersPreciseSeekToPauseHandoff()
-    {
-        var harness = new SimulatedForm1SeekHarness
-        {
-            CurrentVideoPath = "movie.mp4"
-        };
-        harness.Playback.State = PlaybackState.Playing;
-
-        // Press End while playing
-        harness.SeekToBoundary(toEnd: true);
-
-        // Should have paused and recorded pending precise position without immediate seek
-        Assert.Equal(PlaybackState.Paused, harness.Playback.State);
-        Assert.Equal(119_900, harness.PendingPausedSeekPosition);
-        Assert.True(harness.PendingPausedSeekPrecise);
-        Assert.Empty(harness.Playback.SeekLog);
-
-        // Later, when Paused state event triggers ApplyPendingSeekAfterPause:
-        harness.ApplyPendingSeekAfterPause();
-
-        Assert.Single(harness.Playback.SeekLog);
-        var entry = harness.Playback.SeekLog[0];
-        Assert.Equal("SeekPrecise", entry.Method);
-        Assert.Equal(119_900, entry.Position);
-        Assert.Null(harness.PendingPausedSeekPosition);
-        Assert.False(harness.PendingPausedSeekPrecise);
-    }
-
-    [Fact]
-    public void F04_BoundaryEnd_NonM2ts_Playing_DefersPreciseSeekToPlaybackEndedHandoff()
-    {
-        var harness = new SimulatedForm1SeekHarness
-        {
-            CurrentVideoPath = "movie.mp4"
-        };
-        harness.Playback.State = PlaybackState.Playing;
-
-        harness.SeekToBoundary(toEnd: true);
-
-        Assert.Equal(119_900, harness.PendingPausedSeekPosition);
-        Assert.True(harness.PendingPausedSeekPrecise);
-
-        // If PlaybackEnded triggers before ApplyPendingSeekAfterPause:
-        harness.HandlePlaybackEnded();
-
-        Assert.Single(harness.Playback.SeekLog);
-        var entry = harness.Playback.SeekLog[0];
-        Assert.Equal("SeekPrecise", entry.Method);
-        Assert.Equal(119_900, entry.Position);
-        Assert.Null(harness.PendingPausedSeekPosition);
-        Assert.False(harness.PendingPausedSeekPrecise);
-        Assert.True(harness.IsStopped);
-    }
-
-    [Fact]
-    public void F04_BoundaryEnd_M2ts_BlockedByOneSecondGuard_NoSeekDispatched()
-    {
-        var harness = new SimulatedForm1SeekHarness
-        {
-            CurrentVideoPath = "movie.m2ts"
-        };
-        harness.Playback.State = PlaybackState.Playing;
-
-        // Press End while playing on .m2ts file
-        harness.SeekToBoundary(toEnd: true);
-
-        // Engine is paused, but NO seek is enqueued/dispatched because of the 1s guard
-        Assert.Equal(PlaybackState.Paused, harness.Playback.State);
-        Assert.Null(harness.PendingPausedSeekPosition);
-        Assert.False(harness.PendingPausedSeekPrecise);
-        Assert.Empty(harness.Playback.SeekLog);
     }
 
     [Fact]
@@ -517,27 +271,6 @@ public class AbsoluteSeekPreciseRoutingTests
     }
 
     [Fact]
-    public void F04_ChapterSeek_TargetAtOrExceedingDuration_NonM2ts_NormalizesTo100MsBelowEof_AndRoutesAsPrecise()
-    {
-        var harness = new SimulatedForm1SeekHarness
-        {
-            CurrentVideoPath = "movie.mkv"
-        };
-        harness.Playback.Chapters = new[]
-        {
-            new PlaybackChapter(0, "Intro", 0),
-            new PlaybackChapter(1, "Credits", 120_000), // timestamp at exact duration
-        };
-
-        harness.SeekToChapter(1, 120_000);
-
-        Assert.Single(harness.Playback.SeekLog);
-        var entry = harness.Playback.SeekLog[0];
-        Assert.Equal("SeekPrecise", entry.Method);
-        Assert.Equal(119_900, entry.Position); // normalized to length - 100 ms and precise
-    }
-
-    [Fact]
     public void F04_ChapterSeek_TargetNearEof_M2ts_BlockedByOneSecondGuard()
     {
         var harness = new SimulatedForm1SeekHarness
@@ -556,42 +289,6 @@ public class AbsoluteSeekPreciseRoutingTests
     }
 
     [Fact]
-    public void F04_PendingPreciseFlags_ResetOnStop_Play_AndStepFrame()
-    {
-        var harness = new SimulatedForm1SeekHarness
-        {
-            CurrentVideoPath = "movie.mp4"
-        };
-        harness.Playback.State = PlaybackState.Playing;
-
-        // 1. Trigger boundary end to populate pending flags
-        harness.SeekToBoundary(toEnd: true);
-        Assert.NotNull(harness.PendingPausedSeekPosition);
-        Assert.True(harness.PendingPausedSeekPrecise);
-
-        // 2. StopPlayback cancels pending seeks
-        harness.StopPlayback();
-        Assert.Null(harness.PendingPausedSeekPosition);
-        Assert.False(harness.PendingPausedSeekPrecise);
-        Assert.Null(harness.PendingStoppedSeekPosition);
-        Assert.False(harness.PendingStoppedSeekPrecise);
-
-        // 3. Set pending flags again, then StepFrame cancels them
-        harness.PendingPausedSeekPosition = 50_000;
-        harness.PendingPausedSeekPrecise = true;
-        harness.StepFrame();
-        Assert.Null(harness.PendingPausedSeekPosition);
-        Assert.False(harness.PendingPausedSeekPrecise);
-
-        // 4. Set pending flags again, then Play cancels them
-        harness.PendingPausedSeekPosition = 60_000;
-        harness.PendingPausedSeekPrecise = true;
-        harness.Play();
-        Assert.Null(harness.PendingPausedSeekPosition);
-        Assert.False(harness.PendingPausedSeekPrecise);
-    }
-
-    [Fact]
     public void F04_SeekBarInteraction_DragPreviewIsFast_ReleaseAndClickArePrecise()
     {
         var harness = new SimulatedForm1SeekHarness
@@ -600,13 +297,13 @@ public class AbsoluteSeekPreciseRoutingTests
         };
 
         // Drag preview (e.g. PreviewSeekRequested) passes precise: false
-        harness.SeekToPosition(50_000, MediaLength, showVideoEndPosition: false, forward: false, precise: false);
+        harness.SeekToPosition(50_000, MediaLength, forward: false, precise: false);
         Assert.Single(harness.Playback.SeekLog);
         Assert.Equal("Seek", harness.Playback.SeekLog[0].Method);
         Assert.Equal(50_000, harness.Playback.SeekLog[0].Position);
 
         // Commit on mouse release (SeekCommitted) passes precise: true
-        harness.SeekToPosition(50_000, MediaLength, showVideoEndPosition: false, forward: false, precise: true);
+        harness.SeekToPosition(50_000, MediaLength, forward: false, precise: true);
         Assert.Equal(2, harness.Playback.SeekLog.Count);
         Assert.Equal("SeekPrecise", harness.Playback.SeekLog[1].Method);
         Assert.Equal(50_000, harness.Playback.SeekLog[1].Position);

@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <None Update="Fixtures\multiline-italics.mkv" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures\eof-short-video.mp4" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

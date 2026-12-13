@@ -81,7 +81,7 @@ public class PlaybackToolbarTests
     }
 
     [Fact]
-    public void VolumeHasNoDropdownAndMuteHasRedSlashWhileAudioUsesDifferentGeometry()
+    public void VolumeUsesToolbarColorsAndMuteCrossWithoutDropdown()
     {
         OnSta(() =>
         {
@@ -93,7 +93,21 @@ public class PlaybackToolbarTests
             Assert.DoesNotContain(Pixels(unmuted), c => c.R > c.B + 60 && c.R > c.G + 60);
             volume.Checked = true;
             using var muted = Render(volume);
-            Assert.Contains(Pixels(muted), c => c.R > c.B + 60 && c.R > c.G + 60);
+            Assert.DoesNotContain(Pixels(muted), c => c.R > c.B + 60 && c.R > c.G + 60);
+            Assert.Contains(Pixels(muted), c => c.ToArgb() == PlaybackToolbarIcons.ActiveBackground.ToArgb());
+
+            using var speaker = new Bitmap(20, 20);
+            using var speakerGraphics = Graphics.FromImage(speaker);
+            var bounds = new RectangleF(0, 0, 20, 20);
+            PlaybackToolbarIcons.Draw(speakerGraphics, PlaybackToolbarCommand.Volume, bounds, Color.Black, false);
+            Assert.Equal(0, speaker.GetPixel(16, 11).A);
+            speakerGraphics.Clear(Color.Transparent);
+            PlaybackToolbarIcons.Draw(speakerGraphics, PlaybackToolbarCommand.Volume, bounds, Color.Black, true);
+            Assert.True(speaker.GetPixel(16, 11).A > 0);
+
+            Assert.Equal(4, volume.Margin.Right);
+            volume.ApplyDpi(144);
+            Assert.Equal(6, volume.Margin.Right);
             using var audio = new PlaybackToolbarButton(PlaybackToolbarCommand.Audio, "Ścieżka audio");
             Assert.NotEqual(volume.Width, audio.Width);
             Assert.False(volume.CheckOnClick); // Existing volume logic owns the checked/muted state.

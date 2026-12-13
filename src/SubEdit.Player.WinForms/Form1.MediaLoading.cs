@@ -209,9 +209,6 @@ public partial class Form1
 
         _seekSlider.CancelInteraction();
         InvalidatePendingRelativeSeek();
-        _pendingPausedSeekPosition = null;
-        _pendingPausedSeekPrecise = false;
-        _showVideoEndPosition = false;
         _seekSlider.DurationMilliseconds = 0;
         _seekSlider.ChapterMarkers = Array.Empty<long>();
         _audioTrackStatusText = string.Empty;
@@ -336,9 +333,6 @@ public partial class Form1
         SetSubtitleTraceEnabled(false);
         InvalidatePendingRelativeSeek();
         _seekSlider.CancelInteraction();
-        _pendingPausedSeekPosition = null;
-        _pendingPausedSeekPrecise = false;
-        _showVideoEndPosition = false;
         _pendingResumePosition = null;
         _pendingResumePrecise = false;
         _audioTrackStatusText = string.Empty;
@@ -380,9 +374,6 @@ public partial class Form1
         SetSubtitleTraceEnabled(false);
         InvalidatePendingRelativeSeek();
         _seekSlider.CancelInteraction();
-        _pendingPausedSeekPosition = null;
-        _pendingPausedSeekPrecise = false;
-        _showVideoEndPosition = false;
         _pendingResumePosition = null;
         _pendingResumePrecise = false;
         _mediaOpenCancellation?.Cancel();
@@ -438,8 +429,9 @@ public partial class Form1
         {
             var subtitleFile = SubtitleFileReader.Read(subtitlePath);
             var subtitleText = subtitleFile.Text;
+            var isSrt = SubtitleFormatConverter.IsSrtDocument(subtitleText);
             var convertedFromSrt = false;
-            if (showSrtConversionQuestion && SubtitleFormatConverter.IsSrtDocument(subtitleText))
+            if (showSrtConversionQuestion && isSrt)
             {
                 using var dialog = new QuestionDialog(
                     "Otwierany plik napisów jest w formacie SubRip (SRT).\r\n" +
@@ -466,6 +458,7 @@ public partial class Form1
             }
 
             _currentSubtitlePath = convertedFromSrt ? null : subtitlePath;
+            _savedSubtitleIsSrt = isSrt && !convertedFromSrt;
             _suggestedSubtitleSavePath = convertedFromSrt
                 ? Path.ChangeExtension(subtitlePath, ".txt")
                 : null;
@@ -528,6 +521,7 @@ public partial class Form1
         _subtitleEditor.EmptyUndoBuffer();
         _subtitleEditor.SetSavePoint();
         _currentSubtitlePath = null;
+        _savedSubtitleIsSrt = false;
         _suggestedSubtitleSavePath = null;
         _subtitleEncoding = null;
         _savedSubtitleEncoding = null;

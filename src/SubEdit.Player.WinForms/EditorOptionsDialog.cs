@@ -80,6 +80,7 @@ internal sealed partial class EditorOptionsDialog : DialogWindow
         _initial["MinimumGapFrames"] = subtitlePlaybackSettings.MinimumGapFrames;
         _initial["UserSeekBackwardSeconds"] = playbackSettings.UserSeekBackwardSeconds;
         _initial["UserSeekForwardSeconds"] = playbackSettings.UserSeekForwardSeconds;
+        _initial["ShowSeekBarHoverPreview"] = playbackSettings.ShowSeekBarHoverPreview;
         _initial["PauseOnMinimize"] = playbackSettings.PauseOnMinimize;
         _initial["PauseWhenDialogDisplayed"] = playbackSettings.PauseWhenDialogDisplayed;
         _initial["PauseOnDeactivate"] = playbackSettings.PauseOnDeactivate;
@@ -295,6 +296,7 @@ internal sealed partial class EditorOptionsDialog : DialogWindow
     public int SelectedSubtitleMarginBottom => Read<int>("SubtitleMarginBottom");
     public int SelectedUserSeekBackwardSeconds => Read<int>("UserSeekBackwardSeconds");
     public int SelectedUserSeekForwardSeconds => Read<int>("UserSeekForwardSeconds");
+    public bool SelectedShowSeekBarHoverPreview => Read<bool>("ShowSeekBarHoverPreview");
     public bool SelectedPauseOnMinimize => Read<bool>("PauseOnMinimize");
     public bool SelectedPauseWhenDialogDisplayed => Read<bool>("PauseWhenDialogDisplayed");
     public bool SelectedPauseOnDeactivate => Read<bool>("PauseOnDeactivate");

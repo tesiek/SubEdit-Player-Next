@@ -148,15 +148,16 @@ internal static class EditorToolbarIcons
                     Abc(5, blue.Color);
                     break;
                 case EditorToolbarIcon.AlwaysOnTop:
-                    graphics.DrawRectangle(pen, 2, 3, 13, 13);
-                    graphics.DrawLine(pen, 2, 6, 15, 6);
-                    using (var pin = new SolidBrush(blue.Color)) graphics.FillPolygon(pin,
-                        [new PointF(12, 3), new PointF(18, 3), new PointF(17, 5), new PointF(17, 9), new PointF(19, 11), new PointF(11, 11), new PointF(13, 9), new PointF(13, 5)]);
-                    graphics.DrawLine(blue, 15, 11, 15, 18);
+                    PointF[] pin = [new(6.5f, 3), new(13.5f, 3), new(12, 5), new(12, 9),
+                        new(14.5f, 12), new(5.5f, 12), new(8, 9), new(8, 5)];
+                    graphics.FillPolygon(paper, pin);
+                    graphics.DrawPolygon(pen, pin);
+                    graphics.DrawLine(pen, 10, 12, 10, 17);
                     break;
                 case EditorToolbarIcon.Fullscreen:
-                    foreach (var (x, y, dx, dy) in new[] { (3, 3, 1, 1), (17, 3, -1, 1), (3, 17, 1, -1), (17, 17, -1, -1) })
-                        graphics.DrawLines(blue, [new PointF(x + dx * 5, y), new PointF(x, y), new PointF(x, y + dy * 5)]);
+                    graphics.DrawLine(pen, 4, 16, 16, 4);
+                    graphics.DrawLines(pen, [new PointF(9, 4), new PointF(16, 4), new PointF(16, 11)]);
+                    graphics.DrawLines(pen, [new PointF(4, 9), new PointF(4, 16), new PointF(11, 16)]);
                     break;
                 case EditorToolbarIcon.Options:
                     using (var gear = new GraphicsPath(FillMode.Alternate))

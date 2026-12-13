@@ -80,7 +80,6 @@ internal sealed partial class MpvPlaybackEngine :
     private bool _subtitlesEnabled = true;
     private string? _currentEmbeddedSubtitleText;
     private bool _tracksReady;
-    private bool _eofReached;
 
     private int _volumePercent = 100;
     private double _speed = 1.0;
@@ -97,7 +96,9 @@ internal sealed partial class MpvPlaybackEngine :
     private ulong _seekRequestId;
     private bool _seekWaitingForRestart;
     private bool _seekStarted;
-    private (long Position, string Flags)? _queuedSeek;
+    private SeekRequest? _queuedSeek;
+    private SeekRequest? _activeSeek;
+    private readonly record struct SeekRequest(long Position, string Flags, bool ToEnd, bool NotifyEnd);
     private readonly Queue<string> _deferredFrameSteps = new();
 
     public MpvPlaybackEngine(
@@ -554,7 +555,6 @@ internal sealed partial class MpvPlaybackEngine :
         _mpvVideoIdToFfIndex = [];
         _lastTrackListJson = null;
         _isStopped = true;
-        _eofReached = false;
         Volatile.Write(ref _stoppedPosition, 0);
         Volatile.Write(ref _positionMs, 0);
         Volatile.Write(ref _durationMs, 0);
@@ -580,24 +580,27 @@ internal sealed partial class MpvPlaybackEngine :
             return;
         }
 
-        var duration = DurationMilliseconds;
-        var stoppedPos = Volatile.Read(ref _stoppedPosition);
-        if (_eofReached || (_isStopped && duration > 0 && stoppedPos >= duration))
+        lock (_syncLock)
         {
-            _eofReached = false;
-            Volatile.Write(ref _stoppedPosition, 0);
-            Volatile.Write(ref _positionMs, 0);
-            MpvNative.Command(_mpv, "seek", "0", "absolute+exact");
-        }
-        else if (_isStopped && stoppedPos > 0)
-        {
-            var targetSec = (stoppedPos / 1000.0).ToString("F6", CultureInfo.InvariantCulture);
-            MpvNative.Command(_mpv, "seek", targetSec, "absolute+exact");
-        }
+            var stoppedPos = Volatile.Read(ref _stoppedPosition);
+            var pendingSeek = _queuedSeek ?? _activeSeek;
+            if ((_state == PlaybackState.Ended && pendingSeek is not { ToEnd: false }) ||
+                pendingSeek is { ToEnd: true })
+            {
+                ResetSeekRequests();
+                MpvNative.Command(_mpv, "seek", "0", "absolute+exact");
+                Volatile.Write(ref _positionMs, 0);
+            }
+            else if (_isStopped && stoppedPos > 0)
+            {
+                var targetSec = (stoppedPos / 1000.0).ToString("F6", CultureInfo.InvariantCulture);
+                MpvNative.Command(_mpv, "seek", targetSec, "absolute+exact");
+            }
 
-        _isStopped = false;
-        MpvNative.SetPropertyFlag(_mpv, "pause", false);
-        SetState(PlaybackState.Playing);
+            _isStopped = false;
+            MpvNative.SetPropertyFlag(_mpv, "pause", false);
+            SetState(PlaybackState.Playing);
+        }
     }
 
     public void Pause()
@@ -610,7 +613,10 @@ internal sealed partial class MpvPlaybackEngine :
 
         _isStopped = false;
         MpvNative.SetPropertyFlag(_mpv, "pause", true);
-        SetState(PlaybackState.Paused);
+        if (_state != PlaybackState.Ended)
+        {
+            SetState(PlaybackState.Paused);
+        }
     }
 
     public void Stop()
@@ -625,7 +631,6 @@ internal sealed partial class MpvPlaybackEngine :
         {
             ResetSeekRequests();
         }
-        _eofReached = false;
         MpvNative.SetPropertyFlag(_mpv, "pause", true);
         MpvNative.Command(_mpv, "seek", "0", "absolute+exact");
         _isStopped = true;
@@ -641,7 +646,10 @@ internal sealed partial class MpvPlaybackEngine :
     public void SeekPrecise(long positionMilliseconds) =>
         QueueSeek(positionMilliseconds, "absolute+exact");
 
-    private void QueueSeek(long positionMilliseconds, string flags)
+    public void SeekToEnd(long safePositionMilliseconds) =>
+        QueueSeek(safePositionMilliseconds, "absolute+exact", toEnd: true);
+
+    private void QueueSeek(long positionMilliseconds, string flags, bool toEnd = false)
     {
         lock (_syncLock)
         {
@@ -651,39 +659,48 @@ internal sealed partial class MpvPlaybackEngine :
                 return;
             }
 
-            var position = Math.Max(0, positionMilliseconds);
+            var seek = new SeekRequest(Math.Max(0, positionMilliseconds), flags, toEnd,
+                toEnd && _state == PlaybackState.Playing);
+            if (toEnd)
+            {
+                Pause();
+            }
+
             _deferredFrameSteps.Clear();
             if (_seekRequestId != 0)
             {
                 // Keep one command awaiting its reply and retain the newest time target.
-                _queuedSeek = (position, flags);
+                _queuedSeek = seek;
             }
-            else if (!SendSeek(position, flags))
+            else if (!SendSeek(seek))
             {
                 return;
             }
 
-            _eofReached = false;
             if (_isStopped)
             {
-                Volatile.Write(ref _stoppedPosition, position);
+                Volatile.Write(ref _stoppedPosition, seek.Position);
             }
-            Volatile.Write(ref _positionMs, position);
+            if (_state != PlaybackState.Ended && !toEnd)
+            {
+                Volatile.Write(ref _positionMs, seek.Position);
+            }
         }
     }
 
     // All pending transport state is owned by _syncLock.
-    private bool SendSeek(long position, string flags)
+    private bool SendSeek(SeekRequest seek)
     {
-        var target = (position / 1000d).ToString("F3", CultureInfo.InvariantCulture);
+        var target = (seek.Position / 1000d).ToString("F3", CultureInfo.InvariantCulture);
         var id = ++_nextSeekRequestId;
-        var error = MpvNative.CommandAsync(_mpv, id, "seek", target, flags);
+        var error = MpvNative.CommandAsync(_mpv, id, "seek", target, seek.Flags);
         if (error < 0)
         {
             Debug.WriteLine($"libmpv seek: {MpvNative.GetErrorString(error)}");
             return false;
         }
 
+        _activeSeek = seek;
         _seekRequestId = id;
         _seekWaitingForRestart = true;
         _seekStarted = false;
@@ -700,13 +717,14 @@ internal sealed partial class MpvPlaybackEngine :
         _seekRequestId = 0;
         if (error < 0)
         {
+            _activeSeek = null;
             _seekWaitingForRestart = false;
             Debug.WriteLine($"libmpv seek: {MpvNative.GetErrorString(error)}");
         }
 
         var next = _queuedSeek;
         _queuedSeek = null;
-        if (next is { } seek && SendSeek(seek.Position, seek.Flags))
+        if (next is { } seek && SendSeek(seek))
         {
             return;
         }
@@ -721,6 +739,7 @@ internal sealed partial class MpvPlaybackEngine :
     {
         _seekRequestId = 0;
         _queuedSeek = null;
+        _activeSeek = null;
         _seekWaitingForRestart = false;
         _seekStarted = false;
         _deferredFrameSteps.Clear();
@@ -730,6 +749,21 @@ internal sealed partial class MpvPlaybackEngine :
     {
         _seekWaitingForRestart = false;
         _seekStarted = false;
+        var completed = _activeSeek;
+        _activeSeek = null;
+        if (completed is { ToEnd: true } endSeek && _deferredFrameSteps.Count == 0)
+        {
+            SetState(PlaybackState.Ended);
+            if (endSeek.NotifyEnd)
+            {
+                NotifyPlaybackEnded();
+            }
+        }
+        else if (completed is { ToEnd: false } && _state == PlaybackState.Ended)
+        {
+            SetState(PlaybackState.Paused);
+        }
+
         while (_deferredFrameSteps.TryDequeue(out var command))
         {
             var error = MpvNative.CommandAsync(_mpv, 0, command);
@@ -754,7 +788,6 @@ internal sealed partial class MpvPlaybackEngine :
                 return;
             }
 
-            _eofReached = false;
             _isStopped = false;
             if (_seekWaitingForRestart || _seekRequestId != 0)
             {
@@ -1065,6 +1098,26 @@ internal sealed partial class MpvPlaybackEngine :
                     }
                     break;
 
+                case MpvEventId.PropertyChange when ev->ReplyUserdata == PropEofReached:
+                    lock (_syncLock)
+                    {
+                        lock (_loadLock)
+                        {
+                            if (ev->Data is not null && _activeEntryId != 0 && _activeEntryId == _startedEntryId)
+                            {
+                                var property = (MpvEventProperty*)ev->Data;
+                                if (property->Format == MpvFormat.Flag && property->Data is not null &&
+                                    *(int*)property->Data != 0 && _state == PlaybackState.Playing)
+                                {
+                                    ResetSeekRequests();
+                                    SetState(PlaybackState.Ended);
+                                    NotifyPlaybackEnded();
+                                }
+                            }
+                        }
+                    }
+                    break;
+
                 case MpvEventId.PropertyChange:
                     if (ev->Data is not null)
                     {
@@ -1142,33 +1195,6 @@ internal sealed partial class MpvPlaybackEngine :
                     var sec = *(double*)prop->Data;
                     var ms = Math.Max(0, (long)Math.Round(sec * 1000.0));
                     Volatile.Write(ref _durationMs, ms);
-                }
-                break;
-
-            case PropEofReached:
-                if (prop->Format == MpvFormat.Flag && prop->Data is not null)
-                {
-                    var isEof = *(int*)prop->Data != 0;
-                    _eofReached = isEof;
-                    if (isEof && _state == PlaybackState.Playing)
-                    {
-                        var capturedSessionId = Volatile.Read(ref _currentSessionId);
-                        if (capturedSessionId != 0)
-                        {
-                            _isStopped = true;
-                            Volatile.Write(ref _stoppedPosition, DurationMilliseconds);
-                            SetState(PlaybackState.Stopped);
-                            PostToDispatcher(() =>
-                            {
-                                if (_disposed || Volatile.Read(ref _currentSessionId) != capturedSessionId)
-                                {
-                                    return;
-                                }
-
-                                PlaybackEnded?.Invoke(this, new PlaybackEndedEventArgs(capturedSessionId));
-                            });
-                        }
-                    }
                 }
                 break;
 
@@ -1796,6 +1822,18 @@ internal sealed partial class MpvPlaybackEngine :
         // libmpv natywnie stosuje krzywą sześcienną dla właściwości 'volume' (0..100),
         // dlatego przekazujemy wartość procentową suwaka 1:1 bez podwójnego potęgowania.
         MpvNative.SetPropertyDouble(_mpv, "volume", _volumePercent);
+    }
+
+    private void NotifyPlaybackEnded()
+    {
+        var sessionId = SessionId;
+        PostToDispatcher(() =>
+        {
+            if (!_disposed && sessionId != 0 && sessionId == SessionId && _state == PlaybackState.Ended)
+            {
+                PlaybackEnded?.Invoke(this, new PlaybackEndedEventArgs(sessionId));
+            }
+        });
     }
 
     private void SetState(PlaybackState state)

@@ -156,6 +156,9 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
     private bool _isStopped = true;
     private bool _isActionInProgress;
     private bool _playPendingAfterEndedReset;
+    private volatile EndSeek? _endSeek;
+
+    private sealed record EndSeek(int Position, PlaybackState State, bool NotifyEnd);
     private int _volumePercent = 100;
     private double _speed = 1.0;
     private readonly Func<VideoDecodingMode> _videoDecodingModeProvider;
@@ -535,6 +538,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
             // Preserve application state cleanup while Player.Open replaces the media.
             _tracksReady = false;
             if (replacingMedia) SetState(PlaybackState.Stopped);
+            _endSeek = null;
             _playPendingAfterEndedReset = false;
             _mediaPath = mediaPath;
             _isStopped = true;
@@ -602,6 +606,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         try
         {
             Interlocked.Exchange(ref _currentSessionId, 0);
+            _endSeek = null;
             _playPendingAfterEndedReset = false;
             _tracksReady = false;
             _mediaPath = null;
@@ -629,10 +634,17 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         _isActionInProgress = true;
         try
         {
-            if (_player.Status == FlyleafStatus.Ended)
+            var pendingSeek = _endSeek;
+            _endSeek = null;
+            if (_state == PlaybackState.Ended || _player.Status == FlyleafStatus.Ended ||
+                pendingSeek is { State: PlaybackState.Ended })
             {
                 _playPendingAfterEndedReset = true;
-                if (!_isStopped || _stoppedPosition != 0)
+                if (pendingSeek is { State: PlaybackState.Paused } seek)
+                {
+                    _player.SeekAccurate(seek.Position);
+                }
+                else if (!_isStopped || _stoppedPosition != 0)
                 {
                     _player.SeekAccurate(0);
                 }
@@ -665,7 +677,10 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
             _playPendingAfterEndedReset = false;
             _isStopped = false;
             _player.Pause();
-            SetState(PlaybackState.Paused);
+            if (_state != PlaybackState.Ended)
+            {
+                SetState(PlaybackState.Paused);
+            }
         }
         finally
         {
@@ -684,6 +699,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         _isActionInProgress = true;
         try
         {
+            _endSeek = null;
             _playPendingAfterEndedReset = false;
 
             if (_player.Status != FlyleafStatus.Ended)
@@ -703,28 +719,28 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         }
     }
 
-    public void Seek(long positionMilliseconds, bool forward = false)
+    public void Seek(long positionMilliseconds, bool forward = false) =>
+        SeekCore(positionMilliseconds, forward, precise: false);
+
+    public void SeekPrecise(long positionMilliseconds) =>
+        SeekCore(positionMilliseconds, forward: false, precise: true);
+
+    public void SeekToEnd(long safePositionMilliseconds)
     {
-        ThrowIfDisposed();
-        if (_mediaPath is null)
+        if (_player.MainDemuxer?.VideoStream is { Duration: > 0 } stream)
         {
-            return;
+            // The container can outlast the video stream. A precise seek into the audio tail
+            // cannot decode a frame in Flyleaf.
+            var start = stream.StartTime - stream.Demuxer.StartTime;
+            var margin = Math.Max(1_000_000L, stream.FrameDuration);
+            var safeVideoPosition = Math.Max(0, Math.Max(start, start + stream.Duration - margin) / 10_000);
+            safePositionMilliseconds = Math.Min(safePositionMilliseconds, safeVideoPosition);
         }
 
-        _playPendingAfterEndedReset = false;
-        var targetMs = (int)Math.Max(0, positionMilliseconds);
-        if (_isStopped)
-        {
-            _stoppedPosition = targetMs;
-            _player.Seek(targetMs, forward);
-        }
-        else
-        {
-            _player.Seek(targetMs, forward);
-        }
+        SeekCore(safePositionMilliseconds, forward: true, precise: true, toEnd: true);
     }
 
-    public void SeekPrecise(long positionMilliseconds)
+    private void SeekCore(long positionMilliseconds, bool forward, bool precise, bool toEnd = false)
     {
         ThrowIfDisposed();
         if (_mediaPath is null)
@@ -733,15 +749,28 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         }
 
         _playPendingAfterEndedReset = false;
-        var targetMs = (int)Math.Max(0, positionMilliseconds);
+        var target = (int)Math.Max(0, positionMilliseconds);
+        var notifyEnd = toEnd && _state == PlaybackState.Playing;
+        if (toEnd)
+        {
+            Pause();
+        }
+
+        _endSeek = toEnd ? new EndSeek(target, PlaybackState.Ended, notifyEnd)
+            : _state == PlaybackState.Ended ? new EndSeek(target, PlaybackState.Paused, false)
+            : null;
         if (_isStopped)
         {
-            _stoppedPosition = targetMs;
-            _player.SeekAccurate(targetMs);
+            _stoppedPosition = target;
+        }
+
+        if (precise)
+        {
+            _player.SeekAccurate(target);
         }
         else
         {
-            _player.SeekAccurate(targetMs);
+            _player.Seek(target, forward);
         }
     }
 
@@ -756,6 +785,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         _isActionInProgress = true;
         try
         {
+            _endSeek = null;
             _playPendingAfterEndedReset = false;
             _isStopped = false;
             _player.ShowFrameNext();
@@ -778,6 +808,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         _isActionInProgress = true;
         try
         {
+            _endSeek = null;
             _playPendingAfterEndedReset = false;
             _isStopped = false;
             _player.ShowFramePrev();
@@ -941,6 +972,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         _mediaPath = null;
         _clipInfoStreams = null;
         _player.PlaybackStopped -= OnPlayerPlaybackStopped;
+        _endSeek = null;
         _player.SeekCompleted -= OnPlayerSeekCompleted;
         _player.Subtitles.PropertyChanged -= OnSubtitlesPropertyChanged;
         _player.Dispose();
@@ -959,16 +991,44 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
             return;
         }
 
+        var sessionId = SessionId;
+        if (_endSeek is { } seek && (e == seek.Position || e < 0))
+        {
+            PostToDispatcher(() =>
+            {
+                if (_disposed || sessionId != SessionId || !ReferenceEquals(_endSeek, seek))
+                {
+                    return;
+                }
+
+                _endSeek = null;
+                if (e >= 0)
+                {
+                    SetState(seek.State);
+                    if (seek.NotifyEnd)
+                    {
+                        PlaybackEnded?.Invoke(this, new PlaybackEndedEventArgs(sessionId));
+                    }
+                }
+            });
+            return;
+        }
+
         if (!_playPendingAfterEndedReset)
         {
             return;
         }
 
-        _playPendingAfterEndedReset = false;
-
         PostToDispatcher(() =>
         {
-            if (_disposed || _mediaPath is null || _isStopped || _state == PlaybackState.Paused)
+            if (_disposed || sessionId != SessionId || _mediaPath is null ||
+                _isStopped || !_playPendingAfterEndedReset)
+            {
+                return;
+            }
+
+            _playPendingAfterEndedReset = false;
+            if (e < 0)
             {
                 return;
             }
@@ -1283,9 +1343,11 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
                 return;
             }
 
-            _isStopped = true;
+            _endSeek = null;
+            var ended = _player.Status == FlyleafStatus.Ended;
+            _isStopped = !ended;
             _stoppedPosition = Math.Max(0, _player.Duration / 10000);
-            SetState(PlaybackState.Stopped);
+            SetState(ended ? PlaybackState.Ended : PlaybackState.Stopped);
             PostToDispatcher(() =>
             {
                 if (_disposed || Volatile.Read(ref _currentSessionId) != capturedSessionId)

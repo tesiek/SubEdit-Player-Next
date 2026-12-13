@@ -10,7 +10,7 @@ Projekt nie powstałby bez oryginalnego SubEdit-Playera i pracy Artura Sikory, k
 
 ## Najważniejsze możliwości
 
-Poniższy opis dotyczy wersji 1.2.0. Historię zmian i daty publicznych wydań podaje [changelog](CHANGELOG.md).
+Poniższy opis dotyczy wersji 1.2.1. Historię zmian i daty publicznych wydań podaje [changelog](CHANGELOG.md).
 
 - Odtwarzanie popularnych plików wideo, m.in. MKV, MP4 i AVI, z dekodowaniem sprzętowym lub programowym oraz wyborem silnika odtwarzania (**libmpv** lub **Flyleaf**).
 - Cztery profile renderowania obrazu w libmpv: Szybki (domyślny), Zbalansowany, Wysoka jakość i Najwyższa jakość. Profil renderowania i tryb dekodowania wybiera się osobno.

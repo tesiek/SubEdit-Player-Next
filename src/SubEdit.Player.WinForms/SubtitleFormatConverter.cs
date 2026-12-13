@@ -58,14 +58,39 @@ internal static class SubtitleFormatConverter
                 index++;
             }
 
-            convertedLines.Add(
-                $"{{{ToRoundedInteger(startMilliseconds * safeFramesPerSecond / 1000d)}}}" +
-                $"{{{ToRoundedInteger(endMilliseconds * safeFramesPerSecond / 1000d)}}}" +
-                string.Join("|", cueLines));
+            convertedLines.Add(FormatSrtMicroDvdCue(startMilliseconds, endMilliseconds,
+                safeFramesPerSecond, string.Join("|", cueLines)));
         }
 
         return string.Join(lineBreak, convertedLines);
     }
+
+    public static string ConvertSrt(
+        string text, SubtitleTimingFormat targetFormat, double framesPerSecond, out int? invalidLine)
+    {
+        var cues = SrtCueBlocks.Parse(text, out invalidLine);
+        if (invalidLine.HasValue || cues.Count == 0)
+        {
+            return text;
+        }
+
+        var safeFramesPerSecond = Math.Max(1d, framesPerSecond);
+        var convertedLines = new List<string>(cues.Count);
+        foreach (var cue in cues)
+        {
+            var cueText = string.Join("|", cue.TextLines);
+            convertedLines.Add(targetFormat == SubtitleTimingFormat.MicroDvd
+                ? FormatSrtMicroDvdCue(cue.StartMilliseconds, cue.EndMilliseconds, safeFramesPerSecond, cueText)
+                : FormatCue(targetFormat, cue.StartMilliseconds / 1000d, cue.EndMilliseconds / 1000d,
+                    hasEnd: true, cueText, safeFramesPerSecond));
+        }
+
+        return string.Join(GetLineBreak(text), convertedLines);
+    }
+
+    private static string FormatSrtMicroDvdCue(long start, long end, double framesPerSecond, string text) =>
+        $"{{{ToRoundedInteger(start * framesPerSecond / 1000d)}}}" +
+        $"{{{ToRoundedInteger(end * framesPerSecond / 1000d)}}}{text}";
 
     public static string Convert(
         string text,

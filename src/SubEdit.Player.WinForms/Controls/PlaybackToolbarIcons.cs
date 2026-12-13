@@ -84,9 +84,10 @@ internal static class PlaybackToolbarIcons
                         graphics.DrawLine(pen, x, 10 - halfHeight, x, 10 + halfHeight);
                     break;
                 case PlaybackToolbarCommand.Subtitles:
-                    graphics.DrawRectangle(pen, 2, 3, 16, 14);
-                    graphics.DrawArc(pen, 4, 6, 5, 8, 50, 260);
-                    graphics.DrawArc(pen, 11, 6, 5, 8, 50, 260);
+                    graphics.DrawRectangle(pen, 2, 4, 16, 12);
+                    graphics.DrawLine(pen, 5, 10, 9, 10);
+                    graphics.DrawLine(pen, 12, 10, 15, 10);
+                    graphics.DrawLine(pen, 5, 13, 13, 13);
                     break;
                 case PlaybackToolbarCommand.Chapters:
                     graphics.DrawRectangle(pen, 2, 3, 16, 14);
@@ -100,13 +101,12 @@ internal static class PlaybackToolbarIcons
                     }
                     break;
                 case PlaybackToolbarCommand.Volume:
-                    graphics.FillPolygon(brush, [new PointF(2, 8), new PointF(6, 8), new PointF(11, 4),
-                        new PointF(11, 16), new PointF(6, 12), new PointF(2, 12)]);
+                    graphics.DrawPolygon(pen, [new PointF(3, 7.5f), new PointF(6.5f, 7.5f), new PointF(10.5f, 4.5f),
+                        new PointF(10.5f, 15.5f), new PointF(6.5f, 12.5f), new PointF(3, 12.5f)]);
                     if (muted)
                     {
-                        using var slash = new Pen(color == Disabled ? Disabled : Color.FromArgb(0xCB, 0x38, 0x42), 1.9f)
-                            { StartCap = LineCap.Round, EndCap = LineCap.Round };
-                        graphics.DrawLine(slash, 3, 3, 17, 17);
+                        graphics.DrawLine(pen, 13.5f, 8, 17.5f, 12);
+                        graphics.DrawLine(pen, 17.5f, 8, 13.5f, 12);
                     }
                     else
                     {

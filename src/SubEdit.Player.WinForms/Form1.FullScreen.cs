@@ -12,6 +12,7 @@ public partial class Form1
         _fullScreenControlsPanel.Controls.Add(_seekSlider);
         _fullScreenControlsPanel.Controls.Add(_transportToolbar);
         _seekSlider.Dock = DockStyle.None;
+        _seekSlider.HoverPreviewFullScreen = true;
         _transportToolbar.Dock = DockStyle.None;
         _transportToolbar.AutoSize = false;
         _seekSlider.BackColor = FullScreenToolbarRenderer.BackgroundColor;
@@ -27,6 +28,7 @@ public partial class Form1
         _seekSlider.Parent?.Controls.Remove(_seekSlider);
         _transportToolbar.Parent?.Controls.Remove(_transportToolbar);
         _seekSlider.Dock = DockStyle.Bottom;
+        _seekSlider.HoverPreviewFullScreen = false;
         _transportToolbar.Dock = DockStyle.Bottom;
         _transportToolbar.AutoSize = true;
         _seekSlider.BackColor = SystemColors.Control;
@@ -39,12 +41,11 @@ public partial class Form1
 
     private void UpdateFullScreenControlsFromPointer()
     {
-        if (!_isFullScreen)
-        {
-            return;
-        }
+        if (_isFullScreen) UpdateFullScreenControlsAt(Cursor.Position);
+    }
 
-        var pointer = Cursor.Position;
+    private void UpdateFullScreenControlsAt(Point pointer)
+    {
         var videoBounds = _videoPanel.RectangleToScreen(_videoPanel.ClientRectangle);
         var panelBounds = _fullScreenControlsPanel.RectangleToScreen(_fullScreenControlsPanel.ClientRectangle);
         var pointerIsNearTop = videoBounds.Contains(pointer) &&
@@ -61,6 +62,7 @@ public partial class Form1
 
         if (_fullScreenControlsPanel.Visible)
         {
+            _seekSlider.HideHoverPreview();
             _fullScreenControlsPanel.Visible = false;
             _wheelSeekDeltaAccumulator.Reset();
         }

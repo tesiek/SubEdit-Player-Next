@@ -70,7 +70,7 @@ public class OptionsIntegrationTests
     private static AppSettings Capture(EditorOptionsDialog d) => new()
     {
         Editor=d.CreateEditorSettings(),Editing=d.CreateEditingSettings(),SubtitlePlayback=d.CreateSubtitlePlaybackSettings(),InformationOsd=d.CreateInformationOsdSettings(),
-        Playback=new(){UserSeekBackwardSeconds=d.SelectedUserSeekBackwardSeconds,UserSeekForwardSeconds=d.SelectedUserSeekForwardSeconds,PauseOnMinimize=d.SelectedPauseOnMinimize,
+        Playback=new(){ShowSeekBarHoverPreview=d.SelectedShowSeekBarHoverPreview,UserSeekBackwardSeconds=d.SelectedUserSeekBackwardSeconds,UserSeekForwardSeconds=d.SelectedUserSeekForwardSeconds,PauseOnMinimize=d.SelectedPauseOnMinimize,
             PauseWhenDialogDisplayed=d.SelectedPauseWhenDialogDisplayed,PauseOnDeactivate=d.SelectedPauseOnDeactivate,ExitFullscreenWhenPlaybackEnds=d.SelectedExitFullscreenWhenPlaybackEnds,
             VideoDecodingMode=d.SelectedVideoDecodingMode,VideoEngine=d.SelectedVideoEngine,MpvOsdOverlayMode=d.SelectedMpvOsdOverlayMode,MpvGpuProfile=d.SelectedMpvGpuProfile},
         SubtitleFontName=d.SelectedSubtitleFontName,SubtitleFontSize=d.SelectedSubtitleFontSize,SubtitleFontBold=d.SelectedSubtitleFontBold,SubtitleFontSizeMode=d.SelectedSubtitleFontSizeMode,
@@ -86,7 +86,7 @@ public class OptionsIntegrationTests
         Editing=new(){ReactionSeconds=12.34,ApplyReactionToEndFrame=true,ApplyReactionWhenMeasuringSubtitleDelay=true,PreserveSubtitleDurationWhenInsertingStartFrame=true,
             MoveCaretToNextLineAfterInsertingFrame=true,DefaultFiftyCharacterDisplaySeconds=45.67,AdditionalDefaultDisplaySeconds=89.12},
         SubtitlePlayback=new(){AdjustLineWidthToScreen=false,InterpretMicroDvdControlCodes=false,WarnOnUnsortedSubtitles=false,ItalicLinesStartingWithSlash=false,ItalicLinesStartingWithAsterisk=false,ItalicLinesStartingWithHash=false,MinimumGapFrames=13},
-        Playback=new(){VideoDecodingMode=VideoDecodingMode.Software,VideoEngine=VideoEngineKind.Flyleaf,MpvOsdOverlayMode=MpvOsdOverlayMode.WinFormsLayered,MpvGpuProfile=MpvGpuProfile.HighQuality,UserSeekBackwardSeconds=127,UserSeekForwardSeconds=259,PauseOnMinimize=false,PauseWhenDialogDisplayed=true,PauseOnDeactivate=true,ExitFullscreenWhenPlaybackEnds=true},
+        Playback=new(){ShowSeekBarHoverPreview=true,VideoDecodingMode=VideoDecodingMode.Software,VideoEngine=VideoEngineKind.Flyleaf,MpvOsdOverlayMode=MpvOsdOverlayMode.WinFormsLayered,MpvGpuProfile=MpvGpuProfile.HighQuality,UserSeekBackwardSeconds=127,UserSeekForwardSeconds=259,PauseOnMinimize=false,PauseWhenDialogDisplayed=true,PauseOnDeactivate=true,ExitFullscreenWhenPlaybackEnds=true},
         InformationOsd=new(){Position=InformationOsdPosition.Hidden,FontSize=23,DisplayDurationSeconds=12.3,ShowInWindowedMode=false,TextColorArgb=Color.Lime.ToArgb(),BackgroundColorArgb=Color.Red.ToArgb(),
             BackgroundTransparencyPercent=37,BorderColorArgb=Color.Blue.ToArgb(),BorderThickness=4},
         SubtitleFontName="Courier New",SubtitleFontSize=43,SubtitleFontBold=true,SubtitleFontSizeMode=SubtitleFontSizeMode.Constant,MinimumSubtitleFontSize=19,
@@ -98,7 +98,10 @@ public class OptionsIntegrationTests
     {
         var original=customized?NonDefault():new AppSettings();var json=JsonSerializer.Serialize(original);
         using var d=Dialog(original);d.Show();SubtitleDialogLayoutTests.Pump();
-        Assert.Equal(45,d.AdditionalControls.Count);
+        Assert.Equal(46,d.AdditionalControls.Count);
+        var hover = Assert.IsType<CheckBox>(d.AdditionalControls["ShowSeekBarHoverPreview"]);
+        Assert.Equal("Wyświetlaj czas i rozdział po najechaniu na pasek przewijania", hover.AccessibleName);
+        Assert.Equal(customized, hover.Checked);
         Assert.Equal(json,JsonSerializer.Serialize(Capture(d)));Assert.Equal(json,JsonSerializer.Serialize(original));
         var dir=Path.Combine(Path.GetTempPath(),"SubEdit-UI1-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
         try { var store=new PortableSettingsStore(dir);Assert.True(store.TrySave(Capture(d)));using var reopened=Dialog(store.Load());Assert.Equal(json,JsonSerializer.Serialize(Capture(reopened))); }

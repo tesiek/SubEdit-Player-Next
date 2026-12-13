@@ -30,6 +30,48 @@ public class SubtitleFormatDetectionAndCorrectionTests
         Assert.Equal(SubtitleTimingFormat.TmPlayerShort, SubtitleTimingFormatter.Detect(tmPlayerDoc));
     }
 
+    [Theory]
+    [InlineData("TmPlayerShort", "0:00:29:", "0:00:32:")]
+    [InlineData("TmPlayerLong", "00:00:29:", "00:00:32:")]
+    [InlineData("MicroDvd", "{713}{750}", "{800}{825}")]
+    [InlineData("Mpl2", "[285][300]", "[320][330]")]
+    public void ManualSrtConversionPreservesTagPlacementWithinOneEntryPerCue(
+        string target, string firstPrefix, string secondPrefix)
+    {
+        const string text =
+            "1\r\n00:00:28,500 --> 00:00:30,000\r\n<i>Wiersz <b>1</b></i>\r\n<i><u>Wiersz 2</u></i>\r\n\r\n" +
+            "2\r\n00:00:32,000 --> 00:00:33,000\r\n<i><b><u>Wiersz 3\r\nWiersz 4</u></b></i>";
+        var converted = SubtitleFormatConverter.ConvertSrt(
+            text, Enum.Parse<SubtitleTimingFormat>(target), 25, out var invalidLine);
+        Assert.Null(invalidLine);
+        Assert.Equal(
+            $"{firstPrefix}<i>Wiersz <b>1</b></i>|<i><u>Wiersz 2</u></i>\r\n" +
+            $"{secondPrefix}<i><b><u>Wiersz 3|Wiersz 4</u></b></i>",
+            converted);
+    }
+
+    [Fact]
+    public void ManualSrtConversionDoesNotDiscardInvalidBlocks()
+    {
+        const string text = "1\r\n00:00:01,000 --> 00:00:02,000\r\nPierwszy\r\n\r\n2\r\nNiedokończony tekst";
+        Assert.Equal(text, SubtitleFormatConverter.ConvertSrt(text, SubtitleTimingFormat.Mpl2, 25, out var invalidLine));
+        Assert.Equal(6, invalidLine);
+    }
+
+    [Theory]
+    [InlineData("\n", "\n")]
+    [InlineData("\r\n", "\r\n")]
+    [InlineData("\r", "\n")]
+    public void ManualSrtToMicroDvdUsesSameFpsRoundingAsConversionOnOpen(string inputEol, string outputEol)
+    {
+        const string text = "1\n00:00:00.500 --> 00:00:01.500\n<i>A\nB</i>\n\n00:00:02,000 --> 00:00:03,000\nC";
+        var srt = text.Replace("\n", inputEol, StringComparison.Ordinal);
+        var converted = SubtitleFormatConverter.ConvertSrt(srt, SubtitleTimingFormat.MicroDvd, 29, out var invalidLine);
+        Assert.Null(invalidLine);
+        Assert.Equal($"{{15}}{{44}}<i>A|B</i>{outputEol}{{58}}{{87}}C", converted);
+        Assert.Equal(SubtitleFormatConverter.ConvertSrtToMicroDvd(srt, 29), converted);
+    }
+
     [Fact]
     public void SubtitleFormatConverter_ConvertBetweenFormats_PreservesSignedValues()
     {

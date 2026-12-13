@@ -62,6 +62,12 @@ public interface IPlaybackEngine : IDisposable
 
     void SeekPrecise(long positionMilliseconds);
 
+    /// <summary>
+    /// Holds the requested safe frame at the end of the media. A seek from active playback
+    /// reports PlaybackEnded so that normal end-of-media policy still applies.
+    /// </summary>
+    void SeekToEnd(long safePositionMilliseconds);
+
     void StepFrameForward();
 
     void StepFrameBackward();

@@ -622,7 +622,7 @@ internal sealed class VideoOverlayForm : Form
         RenderLayered();
     }
 
-    internal void ShowForVideo(Form owner, Rectangle bounds)
+    internal void ShowForVideo(Form owner, Rectangle bounds, IntPtr insertAfter = default)
     {
         Bounds = bounds;
         var previousUploads = _successfulUploads;
@@ -632,7 +632,7 @@ internal sealed class VideoOverlayForm : Form
             RenderLayered();
         }
 
-        BringToFrontWithoutActivation();
+        OrderWithoutActivation(insertAfter);
     }
 
     protected override void OnResize(EventArgs e)
@@ -641,11 +641,11 @@ internal sealed class VideoOverlayForm : Form
         RenderLayered();
     }
 
-    public void BringToFrontWithoutActivation()
+    internal void OrderWithoutActivation(IntPtr insertAfter)
     {
         if (IsHandleCreated)
         {
-            SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0,
+            SetWindowPos(Handle, insertAfter, 0, 0, 0, 0,
                 SwpNoMove | SwpNoSize | SwpNoActivate | SwpNoOwnerZOrder);
         }
     }

@@ -193,6 +193,144 @@ public class EditorToolbarTests
         });
     }
 
+    [Theory]
+    [InlineData("MicroDvd", 0, true, "{50}{75}<i><b><u>Żółć|Drugi!</u></b></i>")]
+    [InlineData("Mpl2", 1, true, "[20][30]<i><b><u>Żółć|Drugi!</u></b></i>")]
+    [InlineData("TmPlayerLong", 2, true, "00:00:02:<i><b><u>Żółć|Drugi!</u></b></i>")]
+    [InlineData("TmPlayerShort", 0, false, "0:00:02:<i><b><u>Żółć|Drugi</u></b></i>")]
+    public void SrtConversionUsesCurrentBufferAndSupportsUndoRedoAndSaving(
+        string target, int entryPoint, bool editBeforeConverting, string expected)
+    {
+        WithForm((form, directory) =>
+        {
+            const string original = "1\n00:00:02,000 --> 00:00:03,000\n<i><b><u>Żółć\nDrugi</u></b></i>";
+            var sourcePath = Path.Combine(directory, "film.srt");
+            File.WriteAllText(sourcePath, original);
+            var editor = Field<SubtitleTextEditor>(form, "_subtitleEditor");
+            var toolbar = Field<ToolStrip>(form, "_mainToolbar");
+            var menu = Field<ToolStripMenuItem>(form, "_convertSubtitleFormatMenuItem");
+            var convert = toolbar.Items["toolbarConvert"]!;
+            Assert.False(menu.Enabled);
+            Assert.False(convert.Enabled);
+            form.BeginInvoke((Action)(() => Application.OpenForms.OfType<QuestionDialog>().Single().CancelButton!.PerformClick()));
+            Assert.True((bool)InvokeSubtitleMethod(form, "LoadSubtitleFile", sourcePath, false, true)!);
+            Assert.True(menu.Enabled);
+            Assert.True(convert.Enabled);
+            Assert.Equal(Keys.Control | Keys.T, menu.ShortcutKeys);
+            Assert.Equal(original, editor.Text);
+            Assert.False(editor.Modified);
+            if (editBeforeConverting)
+            {
+                editor.InsertText(original.IndexOf("</u>", StringComparison.Ordinal), "!");
+            }
+            var beforeConversion = editor.Text;
+            var style = SubtitleTextStyle.Italic | SubtitleTextStyle.Bold | SubtitleTextStyle.Underline;
+
+            ReplyToSubtitleConversion(form, target, accept: true);
+            switch (entryPoint)
+            {
+                case 0:
+                    Assert.True(DispatchKey(form, Keys.Control | Keys.T));
+                    break;
+                case 1:
+                    menu.PerformClick();
+                    break;
+                case 2:
+                    convert.PerformClick();
+                    break;
+            }
+
+            Assert.Equal(expected, editor.Text);
+            Assert.Equal(Enum.Parse<SubtitleTimingFormat>(target), SubtitleTimingFormatter.Detect(editor.Text));
+            var cue = Assert.Single(SubtitleDocument.Parse(editor.Text, 25).Cues);
+            Assert.Equal(2, cue.Lines.Count);
+            Assert.All(cue.Lines, line => Assert.Equal(style, Assert.Single(line.Runs).Style));
+            Assert.True(editor.Modified);
+            Assert.True(Field<bool>(form, "_isSubtitleDirty"));
+            Assert.Equal(original, File.ReadAllText(sourcePath));
+
+            var targetPath = Path.Combine(directory, "film.txt");
+            Assert.True((bool)InvokeSubtitleMethod(form, "SubtitleSaveRequiresNewPath")!);
+            Assert.Equal(targetPath, InvokeSubtitleMethod(form, "GetSubtitleSaveAsInitialPath"));
+            InvokeSubtitleMethod(form, "TryAutoSaveSubtitle");
+            Assert.Equal(original, File.ReadAllText(sourcePath));
+            Assert.False(File.Exists(targetPath));
+
+            toolbar.Items["toolbarUndo"]!.PerformClick();
+            Assert.Equal(beforeConversion, editor.Text);
+            Assert.Equal(editBeforeConverting, editor.Modified);
+            Assert.Equal(editBeforeConverting, Field<bool>(form, "_isSubtitleDirty"));
+            Assert.False((bool)InvokeSubtitleMethod(form, "SubtitleSaveRequiresNewPath")!);
+            Assert.Equal(sourcePath, InvokeSubtitleMethod(form, "GetSubtitleSaveAsInitialPath"));
+            toolbar.Items["toolbarRedo"]!.PerformClick();
+            Assert.Equal(expected, editor.Text);
+            Assert.True(Field<bool>(form, "_isSubtitleDirty"));
+
+            Assert.True((bool)InvokeSubtitleMethod(form, "TrySaveSubtitleToPath", targetPath)!);
+            Assert.Equal(expected, File.ReadAllText(targetPath));
+            Assert.Equal(original, File.ReadAllText(sourcePath));
+            Assert.False(Field<bool>(form, "_isSubtitleDirty"));
+
+            toolbar.Items["toolbarUndo"]!.PerformClick();
+            Assert.True((bool)InvokeSubtitleMethod(form, "SubtitleSaveRequiresNewPath")!);
+            toolbar.Items["toolbarRedo"]!.PerformClick();
+            Assert.False(Field<bool>(form, "_isSubtitleDirty"));
+        });
+    }
+
+    [Fact]
+    public void CancellingSrtConversionPreservesTextSelectionFormatAndUndoHistory()
+    {
+        WithForm((form, directory) =>
+        {
+            var path = Path.Combine(directory, "film.srt");
+            File.WriteAllText(path, "1\n00:00:01,000 --> 00:00:02,000\n<i>Pierwszy\nDrugi</i>");
+            Assert.True((bool)InvokeSubtitleMethod(form, "LoadSubtitleFile", path, false, false)!);
+            var editor = Field<SubtitleTextEditor>(form, "_subtitleEditor");
+            editor.AppendText("\n");
+            editor.SetSelection(6, 2);
+            var original = editor.Text;
+            var activeFormat = Field<AppSettings>(form, "_settings").ActiveSubtitleFormat;
+            var selection = (editor.CurrentPosition, editor.AnchorPosition);
+            var undoRedo = (editor.CanUndo, editor.CanRedo);
+
+            ReplyToSubtitleConversion(form, "Mpl2", accept: false);
+            Assert.True(DispatchKey(form, Keys.Control | Keys.T));
+
+            Assert.Equal(original, editor.Text);
+            Assert.Equal(selection, (editor.CurrentPosition, editor.AnchorPosition));
+            Assert.Equal(undoRedo, (editor.CanUndo, editor.CanRedo));
+            Assert.Equal(activeFormat, Field<AppSettings>(form, "_settings").ActiveSubtitleFormat);
+            Assert.True(editor.Modified);
+            Assert.Equal(path, InvokeSubtitleMethod(form, "GetSubtitleSaveAsInitialPath"));
+        });
+    }
+
+    private static void ReplyToSubtitleConversion(Form1 form, string target, bool accept)
+    {
+        form.BeginInvoke((Action)(() =>
+        {
+            var dialog = Application.OpenForms.OfType<SubtitleConversionDialog>().Single();
+            try
+            {
+                var formats = (Dictionary<SubtitleTimingFormat, RadioButton>)typeof(SubtitleConversionDialog)
+                    .GetField("_formatButtons", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(dialog)!;
+                formats[Enum.Parse<SubtitleTimingFormat>(target)].Checked = true;
+                (accept ? dialog.AcceptButton : dialog.CancelButton)!.PerformClick();
+            }
+            finally
+            {
+                if (dialog.Visible)
+                {
+                    dialog.Close();
+                }
+            }
+        }));
+    }
+
+    private static object? InvokeSubtitleMethod(Form1 form, string method, params object?[] args) =>
+        typeof(Form1).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(form, args);
+
     [Fact]
     public void NoHistoricalToolbarResourcesOrLoaderRemainInAssembly()
     {

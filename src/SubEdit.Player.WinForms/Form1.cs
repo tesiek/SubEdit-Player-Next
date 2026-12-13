@@ -72,6 +72,7 @@ public partial class Form1 : Form
     private CancellationTokenSource? _mediaOpenCancellation;
     private string? _currentSubtitlePath;
     private string? _suggestedSubtitleSavePath;
+    private bool _savedSubtitleIsSrt;
     private Encoding? _subtitleEncoding;
     private SubtitleTimeScaleTransform? _rememberedSubtitleTimeScaleTransform;
     private SubtitleDocument _subtitleDocument = SubtitleDocument.Empty;
@@ -93,9 +94,9 @@ public partial class Form1 : Form
     private long _smoothedPositionMilliseconds;
     private long _lastKnownMediaLengthMilliseconds;
     private long _stoppedSeekPosition;
-    private long? _pendingPausedSeekPosition;
-    private bool _pendingPausedSeekPrecise;
-    private bool _showVideoEndPosition;
+    private const int M2tsEndSeekMarginMilliseconds = 1000;
+    private Keys _lastForwardSeekKey;
+    private Keys _forwardSeekKeyAtEnd;
     private readonly RelativeSeekQueue _relativeSeekQueue = new();
     private readonly WheelSeekDeltaAccumulator _wheelSeekDeltaAccumulator = new();
     private long _lastPlaybackClockMilliseconds;
@@ -264,6 +265,8 @@ public partial class Form1 : Form
             out var subtitleEditor,
             out var editorHeader,
             out var subtitleInfoBar);
+        _seekSlider.ShowHoverPreview = _settings.Playback.ShowSeekBarHoverPreview;
+        _seekSlider.HoverPreviewShown += (_, _) => KeepVideoOverlayBelowHoverPreview();
         _splitContainer.Panel2Collapsed = !_settings.Window.EditorVisible;
         ToolbarButton("toolbarEditor").Checked = !_splitContainer.Panel2Collapsed;
         _splitContainer.Panel2.VisibleChanged += (_, _) => UpdateEditorMenuCheck();
@@ -440,9 +443,22 @@ public partial class Form1 : Form
             {
                 return;
             }
-            if (_playback.State == PlaybackState.Paused)
+            if (_playback.State == PlaybackState.Ended)
             {
-                BeginInvoke(ApplyPendingSeekAfterPause);
+                var sessionId = _playback.SessionId;
+                BeginInvoke(() =>
+                {
+                    if (sessionId != _playback.SessionId || _playback.State != PlaybackState.Ended)
+                    {
+                        return;
+                    }
+
+                    _forwardSeekKeyAtEnd = _lastForwardSeekKey;
+                    if (_relativeSeekQueue.QueuedForward == true)
+                    {
+                        InvalidatePendingRelativeSeek();
+                    }
+                });
             }
             else if (!_playback.IsMediaOpen && _currentVideoPath is not null)
             {
@@ -805,7 +821,7 @@ public partial class Form1 : Form
 
         if (string.Equals(Path.GetExtension(videoPath), ".m2ts", StringComparison.OrdinalIgnoreCase))
         {
-            return targetPosition >= Math.Max(0, length - 1000);
+            return targetPosition >= Math.Max(0, length - M2tsEndSeekMarginMilliseconds);
         }
 
         return false;
@@ -861,8 +877,37 @@ public partial class Form1 : Form
         _wheelSeekDeltaAccumulator.Reset();
     }
 
-    private void SeekToPosition(long targetPosition, long length, bool showVideoEndPosition = false, bool forward = false, bool precise = false)
+    private long GetSafeEndSeekPosition(long length) =>
+        IsUnsafeManualSeekNearEnd(length, length)
+            ? length - M2tsEndSeekMarginMilliseconds - 1
+            : NormalizeManualSeekTarget(length, length);
+
+    private void SeekToPosition(long targetPosition, long length, bool forward = false, bool precise = false)
     {
+        if (length > 0 && targetPosition >= length && _playback.IsMediaOpen)
+        {
+            if (precise && _playback.State != PlaybackState.Ended)
+            {
+                var safePosition = GetSafeEndSeekPosition(length);
+                if (safePosition < 0)
+                {
+                    return;
+                }
+
+                _isStopped = false;
+                _playback.SeekToEnd(safePosition);
+                _subtitleEditor.ReadOnly = false;
+                ClearSubtitleTraceSelection();
+                UpdateTransportButtons();
+                return;
+            }
+
+            if (_playback.State == PlaybackState.Ended)
+            {
+                return;
+            }
+        }
+
         if (IsUnsafeManualSeekNearEnd(targetPosition, length))
         {
             return;
@@ -871,13 +916,11 @@ public partial class Form1 : Form
         targetPosition = NormalizeManualSeekTarget(targetPosition, length);
         targetPosition = Math.Clamp(targetPosition, 0, length);
         MarkPastUnsortedSubtitleWarnings(targetPosition);
-        _showVideoEndPosition = showVideoEndPosition;
-        var presentationPosition = showVideoEndPosition ? length : targetPosition;
 
         if (_isStopped && _playback.IsMediaOpen)
         {
             _stoppedSeekPosition = targetPosition;
-            UpdateSeekPresentation(presentationPosition, length);
+            UpdateSeekPresentation(targetPosition, length);
             if (precise)
             {
                 _playback.SeekPrecise(targetPosition);
@@ -897,7 +940,10 @@ public partial class Form1 : Form
         {
             _playback.Seek(targetPosition, forward);
         }
-        UpdateSeekPresentation(presentationPosition, length);
+        if (_playback.State != PlaybackState.Ended)
+        {
+            UpdateSeekPresentation(targetPosition, length);
+        }
     }
 
     private bool CanUsePlayerOnlyShortcut() => _isFullScreen || _splitContainer.Panel2Collapsed;
@@ -914,45 +960,12 @@ public partial class Form1 : Form
             return;
         }
 
-        if (toEnd)
+        if (toEnd && _playback.State == PlaybackState.Playing)
         {
-            var endPosition = NormalizeManualSeekTarget(length, length);
-            if (IsUnsafeManualSeekNearEnd(endPosition, length))
-            {
-                if (_playback.State == PlaybackState.Playing)
-                {
-                    _playback.Pause();
-                    _isStopped = false;
-                    _subtitleEditor.ReadOnly = false;
-                    ClearSubtitleTraceSelection();
-                    UpdateSeekPresentation(length, length);
-                    UpdateTransportButtons();
-                }
-                ShowPlaybackOsd("Koniec filmu");
-                return;
-            }
+            _playback.Pause();
+        }
 
-            if (_playback.State == PlaybackState.Playing)
-            {
-                _pendingPausedSeekPosition = endPosition;
-                _pendingPausedSeekPrecise = true;
-                _showVideoEndPosition = true;
-                _playback.Pause();
-                _isStopped = false;
-                _subtitleEditor.ReadOnly = false;
-                ClearSubtitleTraceSelection();
-                UpdateSeekPresentation(length, length);
-                UpdateTransportButtons();
-            }
-            else
-            {
-                SeekToPosition(endPosition, length, showVideoEndPosition: true, precise: true);
-            }
-        }
-        else
-        {
-            SeekToPosition(0, length, precise: true);
-        }
+        SeekToPosition(toEnd ? length : 0, length, precise: true);
         ShowPlaybackOsd(toEnd ? "Koniec filmu" : "Początek filmu");
     }
 
@@ -965,11 +978,8 @@ public partial class Form1 : Form
 
         _seekSlider.CancelInteraction();
         InvalidatePendingRelativeSeek();
-        _pendingPausedSeekPosition = null;
-        _pendingPausedSeekPrecise = false;
         _pendingResumePosition = null;
         _pendingResumePrecise = false;
-        _showVideoEndPosition = false;
 
         if (forward)
         {
@@ -1003,7 +1013,17 @@ public partial class Form1 : Form
             return 0;
         }
 
+        var atEnd = _playback.State == PlaybackState.Ended;
+        if (atEnd && offset > 0)
+        {
+            return 0;
+        }
+
         var currentPosition = _isStopped ? _stoppedSeekPosition : _playback.PositionMilliseconds;
+        if (atEnd && IsUnsafeManualSeekNearEnd(length, length))
+        {
+            currentPosition = Math.Max(0, Math.Min(currentPosition, GetSafeEndSeekPosition(length)));
+        }
         var mode = precise ? RelativeSeekMode.Precise : RelativeSeekMode.Fast;
         var appliedOffset = _relativeSeekQueue.Enqueue(offset, currentPosition, length, mode, Environment.TickCount64);
 
@@ -1030,7 +1050,13 @@ public partial class Form1 : Form
 
         if (_relativeSeekQueue.TryGetDispatchAction(now, out var targetPosition, out var forward, out var mode))
         {
-            if (!IsUnsafeManualSeekNearEnd(targetPosition, length))
+            if (forward && _playback.State == PlaybackState.Ended)
+            {
+                InvalidatePendingRelativeSeek();
+                return;
+            }
+
+            if ((forward && targetPosition == length) || !IsUnsafeManualSeekNearEnd(targetPosition, length))
             {
                 SeekToPosition(targetPosition, length, forward: forward, precise: mode == RelativeSeekMode.Precise);
             }
@@ -1047,23 +1073,6 @@ public partial class Form1 : Form
         if (!_relativeSeekQueue.HasPendingInput)
         {
             _seekRepeatTimer.Stop();
-        }
-    }
-
-    private void ApplyPendingSeekAfterPause()
-    {
-        if (_pendingPausedSeekPosition is { } targetPosition)
-        {
-            var isPrecise = _pendingPausedSeekPrecise;
-            _pendingPausedSeekPosition = null;
-            _pendingPausedSeekPrecise = false;
-            SeekToPosition(
-                targetPosition,
-                Math.Max(_playback.DurationMilliseconds, _lastKnownMediaLengthMilliseconds),
-                showVideoEndPosition: true,
-                precise: isPrecise);
-            _isStopped = false;
-            UpdateTransportButtons();
         }
     }
 
@@ -1189,7 +1198,7 @@ public partial class Form1 : Form
         _pendingResumePrecise = false;
         var valueToUse = sliderValue ?? _seekSlider.IntendedValue ?? _seekSlider.Value;
         var targetPosition = (long)Math.Round((valueToUse / (double)SeekSliderMaximum) * length);
-        if (IsUnsafeManualSeekNearEnd(targetPosition, length))
+        if (targetPosition < length && IsUnsafeManualSeekNearEnd(targetPosition, length))
         {
             var currentPosition = _isStopped
                 ? Math.Clamp(_stoppedSeekPosition, 0, length)
@@ -1203,7 +1212,6 @@ public partial class Form1 : Form
             return;
         }
 
-        targetPosition = NormalizeManualSeekTarget(targetPosition, length);
         SeekToPosition(targetPosition, length, precise: precise);
         PositionSubtitleTraceAfterTimeChange(targetPosition, playbackIsStarting: false);
     }
@@ -1236,9 +1244,9 @@ public partial class Form1 : Form
         }
 
         _seekSlider.DurationMilliseconds = Math.Max(0, _playback.DurationMilliseconds);
-        _seekSlider.ChapterMarkers = _playback.Chapters
-            .Select(chapter => chapter.PositionMilliseconds)
-            .ToArray();
+        var chapters = _playback.Chapters;
+        _seekSlider.HoverChapters = chapters;
+        _seekSlider.ChapterMarkers = chapters.Select(chapter => chapter.PositionMilliseconds).ToArray();
     }
 
     private void SeekToChapter(int chapterIndex, long chapterPosition)
@@ -1246,18 +1254,19 @@ public partial class Form1 : Form
         _seekSlider.CancelInteraction();
         InvalidatePendingRelativeSeek();
         var length = Math.Max(_playback.DurationMilliseconds, _lastKnownMediaLengthMilliseconds);
+        if (length > 0 && chapterPosition >= length)
+        {
+            SeekToPosition(length, length, precise: true);
+            PositionSubtitleTraceAfterTimeChange(length, playbackIsStarting: false);
+            return;
+        }
+
         if (IsUnsafeManualSeekNearEnd(chapterPosition, length))
         {
             return;
         }
 
-        var targetPosition = NormalizeManualSeekTarget(chapterPosition, length);
-        if (targetPosition != chapterPosition)
-        {
-            SeekToPosition(targetPosition, length, precise: true);
-            PositionSubtitleTraceAfterTimeChange(targetPosition, playbackIsStarting: false);
-            return;
-        }
+        var targetPosition = chapterPosition;
 
         if (_isStopped && _playback.IsMediaOpen)
         {
@@ -1303,12 +1312,11 @@ public partial class Form1 : Form
         var targetPosition = dialog.TargetSeconds >= long.MaxValue / 1000d
             ? length
             : Math.Clamp((long)Math.Round(dialog.TargetSeconds * 1000d), 0, length);
-        if (IsUnsafeManualSeekNearEnd(targetPosition, length))
+        if (targetPosition < length && IsUnsafeManualSeekNearEnd(targetPosition, length))
         {
             return;
         }
 
-        targetPosition = NormalizeManualSeekTarget(targetPosition, length);
         SeekToPosition(targetPosition, length, precise: true);
         PositionSubtitleTraceAfterTimeChange(targetPosition, playbackIsStarting: false);
     }
@@ -1378,12 +1386,8 @@ public partial class Form1 : Form
             return;
         }
 
-        _pendingPausedSeekPosition = null;
-        _pendingPausedSeekPrecise = false;
-        _showVideoEndPosition = false;
-        var startPosition = _isStopped
-            ? _stoppedSeekPosition
-            : Math.Max(0, _playback.PositionMilliseconds);
+        var startPosition = _playback.State == PlaybackState.Ended ? 0
+            : _isStopped ? _stoppedSeekPosition : Math.Max(0, _playback.PositionMilliseconds);
         _isStopped = false;
         _playback.Play();
         _subtitleEditor.ReadOnly = _subtitleTraceEnabled;
@@ -1445,9 +1449,6 @@ public partial class Form1 : Form
     {
         _seekSlider.CancelInteraction();
         InvalidatePendingRelativeSeek();
-        _pendingPausedSeekPosition = null;
-        _pendingPausedSeekPrecise = false;
-        _showVideoEndPosition = false;
         _lastKnownMediaLengthMilliseconds = Math.Max(
             _lastKnownMediaLengthMilliseconds,
             _playback.DurationMilliseconds);
@@ -1500,24 +1501,15 @@ public partial class Form1 : Form
 
     private async void HandlePlaybackEnded(long eventSessionId)
     {
-        if (eventSessionId <= 0 || eventSessionId != _playback.SessionId || !_playback.IsMediaOpen)
+        if (eventSessionId <= 0 || eventSessionId != _playback.SessionId || !_playback.IsMediaOpen ||
+            _isStopped || _playback.State is PlaybackState.Playing or PlaybackState.Paused)
         {
             return;
         }
 
-        if (_pendingPausedSeekPosition is { } pendingEndFramePosition)
-        {
-            var isPrecise = _pendingPausedSeekPrecise;
-            _pendingPausedSeekPosition = null;
-            _pendingPausedSeekPrecise = false;
-            _isStopped = true;
-            SeekToPosition(
-                pendingEndFramePosition,
-                Math.Max(_playback.DurationMilliseconds, _lastKnownMediaLengthMilliseconds),
-                showVideoEndPosition: true,
-                precise: isPrecise);
-            return;
-        }
+        _forwardSeekKeyAtEnd = _lastForwardSeekKey;
+        _seekSlider.CancelInteraction();
+        InvalidatePendingRelativeSeek();
 
         if (TryLoopCurrentVideo())
         {
@@ -1534,7 +1526,8 @@ public partial class Form1 : Form
             return;
         }
 
-        StopPlaybackAfterEnd(!_playback.IsMediaOpen ? "Brak wczytanego filmu" : "Zatrzymano film");
+        StopPlaybackAfterEnd(eventSessionId,
+            _playback.State == PlaybackState.Ended ? "Koniec filmu" : "Zatrzymano film");
     }
 
     private bool TryLoopCurrentVideo()
@@ -1571,7 +1564,7 @@ public partial class Form1 : Form
         var videos = TryGetVideosInDirectory(directory);
         if (videos is null)
         {
-            StopPlaybackAfterEnd("Nie można odczytać katalogu z filmami");
+            StopPlaybackAfterEnd(_playback.SessionId, "Nie można odczytać katalogu z filmami");
             return true;
         }
 
@@ -1696,19 +1689,30 @@ public partial class Form1 : Form
         return [.. shuffledVideos];
     }
 
-    private void StopPlaybackAfterEnd(string status)
+    private void StopPlaybackAfterEnd(long sessionId, string status)
     {
+        if (sessionId != _playback.SessionId || _playback.State is PlaybackState.Playing or PlaybackState.Paused)
+        {
+            return;
+        }
+
         _seekSlider.CancelInteraction();
         InvalidatePendingRelativeSeek();
-        _pendingPausedSeekPosition = null;
-        _pendingPausedSeekPrecise = false;
-        _showVideoEndPosition = false;
         _playDirectoryButton.Checked = false;
-        _playback.Stop();
-        _isStopped = true;
+        if (_playback.State == PlaybackState.Ended)
+        {
+            _isStopped = false;
+            UpdateSeekPresentation(_playback.DurationMilliseconds, _playback.DurationMilliseconds);
+        }
+        else
+        {
+            _playback.Stop();
+            _isStopped = true;
+            _stoppedSeekPosition = 0;
+            ResetSeekSliderToStart();
+        }
         _subtitleEditor.ReadOnly = false;
         ClearSubtitleTraceSelection();
-        ResetSeekSliderToStart();
         _settings.Playback.LastPositionMilliseconds = 0;
         _fileStatus.Text = status;
         UpdateTransportButtons();
@@ -1727,9 +1731,8 @@ public partial class Form1 : Form
 
         _settings.Playback.LastVideoPath = _currentVideoPath;
         _settings.Playback.LastSubtitlePath = _currentSubtitlePath;
-        _settings.Playback.LastPositionMilliseconds = Math.Max(
-            0,
-            _isStopped ? _stoppedSeekPosition : _playback.PositionMilliseconds);
+        _settings.Playback.LastPositionMilliseconds = _playback.State == PlaybackState.Ended ? 0
+            : Math.Max(0, _isStopped ? _stoppedSeekPosition : _playback.PositionMilliseconds);
     }
 
     private void UpdatePlaybackUi()
@@ -1740,6 +1743,7 @@ public partial class Form1 : Form
         var position = _isStopped
             ? Math.Clamp(_stoppedSeekPosition, 0, length)
             : GetSmoothedPosition(Math.Clamp(_playback.PositionMilliseconds, 0, length), length);
+        var atEnd = _playback.State == PlaybackState.Ended;
         if (length > 0 && !_seekSlider.IsInteracting)
         {
             if (_pendingResumePosition is { } resumePosition)
@@ -1767,7 +1771,7 @@ public partial class Form1 : Form
                     position = _smoothedPositionMilliseconds;
                 }
             }
-            var presentationPosition = _showVideoEndPosition ? length : position;
+            var presentationPosition = atEnd ? length : position;
             _updatingSeekSlider = true;
             _seekSlider.Value = Math.Clamp(
                 (int)Math.Round((presentationPosition / (double)length) * SeekSliderMaximum),
@@ -1776,7 +1780,7 @@ public partial class Form1 : Form
             _updatingSeekSlider = false;
         }
         RememberPlaybackPosition();
-        var statusPosition = _showVideoEndPosition ? length : position;
+        var statusPosition = atEnd ? length : position;
         UpdateStatusBar(statusPosition, length);
         UpdateTransportButtons();
         if (_fileStatusExpiresAt != default && DateTime.UtcNow >= _fileStatusExpiresAt)
@@ -2074,7 +2078,8 @@ public partial class Form1 : Form
              _videoOverlay.SubtitleCue is not null);
         if (shouldShow && !_videoOverlay.Visible)
         {
-            _videoOverlay.ShowForVideo(this, _videoPanel.RectangleToScreen(_videoPanel.ClientRectangle));
+            _videoOverlay.ShowForVideo(this, _videoPanel.RectangleToScreen(_videoPanel.ClientRectangle),
+                _seekSlider.VisibleHoverCardHandle);
         }
         else if (!shouldShow && _videoOverlay.Visible)
         {
@@ -2217,7 +2222,16 @@ public partial class Form1 : Form
         }
 
         _videoOverlay.Bounds = _videoPanel.RectangleToScreen(_videoPanel.ClientRectangle);
-        _videoOverlay.BringToFrontWithoutActivation();
+        // Keep the text preview above the video overlay while both windows are visible.
+        _videoOverlay.OrderWithoutActivation(_seekSlider.VisibleHoverCardHandle);
+    }
+
+    private void KeepVideoOverlayBelowHoverPreview()
+    {
+        if (_videoOverlay.Visible && _seekSlider.VisibleHoverCardHandle is var card && card != IntPtr.Zero)
+        {
+            _videoOverlay.OrderWithoutActivation(card);
+        }
     }
 
     private void BringApplicationToFront()
@@ -2381,6 +2395,7 @@ public partial class Form1 : Form
     {
         SyncVideoOverlay();
         BringApplicationToFront();
+        KeepVideoOverlayBelowHoverPreview();
         if (_editorWasVisible)
         {
             if (_settings.Editor.MoveCaretToCurrentSubtitleOnFullScreenExit)

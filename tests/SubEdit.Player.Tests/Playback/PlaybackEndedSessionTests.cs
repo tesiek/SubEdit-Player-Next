@@ -95,6 +95,12 @@ public class PlaybackEndedSessionTests
             PositionMilliseconds = positionMilliseconds;
         }
 
+        public void SeekToEnd(long safePositionMilliseconds)
+        {
+            SeekPrecise(safePositionMilliseconds);
+            State = PlaybackState.Ended;
+        }
+
         public void SeekPrecise(long positionMilliseconds)
         {
             PositionMilliseconds = positionMilliseconds;

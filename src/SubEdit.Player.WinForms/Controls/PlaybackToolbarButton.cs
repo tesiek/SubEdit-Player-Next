@@ -38,7 +38,8 @@ internal sealed class PlaybackToolbarButton : ToolStripButton
     {
         _dpi = Math.Max(96, dpi);
         Size = PlaybackToolbarIcons.ButtonSize(IconCommand, _dpi);
-        Margin = new Padding(0, PlaybackToolbarIcons.Scale(1, _dpi), 0, PlaybackToolbarIcons.Scale(2, _dpi));
+        var rightMargin = IconCommand == PlaybackToolbarCommand.Volume ? PlaybackToolbarIcons.Scale(4, _dpi) : 0;
+        Margin = new Padding(0, PlaybackToolbarIcons.Scale(1, _dpi), rightMargin, PlaybackToolbarIcons.Scale(2, _dpi));
         Invalidate();
     }
 

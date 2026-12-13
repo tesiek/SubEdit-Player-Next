@@ -59,6 +59,8 @@ public partial class Form1
         _settings.SubtitlePlayback = dialog.CreateSubtitlePlaybackSettings();
         _settings.Playback.UserSeekBackwardSeconds = dialog.SelectedUserSeekBackwardSeconds;
         _settings.Playback.UserSeekForwardSeconds = dialog.SelectedUserSeekForwardSeconds;
+        _settings.Playback.ShowSeekBarHoverPreview = dialog.SelectedShowSeekBarHoverPreview;
+        _seekSlider.ShowHoverPreview = _settings.Playback.ShowSeekBarHoverPreview;
         _settings.Playback.PauseOnMinimize = dialog.SelectedPauseOnMinimize;
         _settings.Playback.PauseWhenDialogDisplayed = dialog.SelectedPauseWhenDialogDisplayed;
         _settings.Playback.PauseOnDeactivate = dialog.SelectedPauseOnDeactivate;

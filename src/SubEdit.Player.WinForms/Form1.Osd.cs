@@ -1,4 +1,5 @@
 ﻿using SubEdit.Player.Core.Configuration;
+using SubEdit.Player.Core.Playback;
 using SubEdit.Player.WinForms.Playback;
 
 namespace SubEdit.Player.WinForms;
@@ -162,7 +163,9 @@ public partial class Form1
         _settings.TimeDisplayMode = GetNextTimeDisplayMode(_settings.TimeDisplayMode);
         UpdateTimeCounterMenuChecks();
 
-        UpdateTimeCounterOsd(_playback.PositionMilliseconds, _playback.DurationMilliseconds, force: true);
+        var duration = _playback.DurationMilliseconds;
+        UpdateTimeCounterOsd(_playback.State == PlaybackState.Ended ? duration : _playback.PositionMilliseconds,
+            duration, force: true);
         SaveSettingsOrShowWarning();
     }
 

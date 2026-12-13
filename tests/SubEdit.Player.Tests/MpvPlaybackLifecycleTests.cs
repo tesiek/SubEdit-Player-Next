@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using SubEdit.Player.Core.Configuration;
 using SubEdit.Player.Core.Playback;
+using SubEdit.Player.WinForms.Playback;
 using SubEdit.Player.WinForms.Playback.MPV;
 using Xunit;
 
@@ -203,7 +204,7 @@ public sealed class MpvPlaybackLifecycleTests
             engine.Play();
             Assert.Equal(nextSession, await naturalEnd.Task.WaitAsync(TimeSpan.FromSeconds(3)));
             Assert.True(engine.IsMediaOpen);
-            Assert.Equal(PlaybackState.Stopped, engine.State);
+            Assert.Equal(PlaybackState.Ended, engine.State);
         }
         finally
         {
@@ -214,6 +215,7 @@ public sealed class MpvPlaybackLifecycleTests
 
     private static void WriteSilentWave(string path)
     {
+        MpvTestVideo.PrepareSharedMetadataReader();
         const int sampleRate = 8000;
         var samples = new byte[sampleRate * 2 * 5];
         using var writer = new BinaryWriter(File.Create(path));
@@ -251,8 +253,13 @@ public sealed class MpvPlaybackLifecycleTests
 
 internal static class MpvTestVideo
 {
+    // Use the full FFmpeg profile even if mpv reads the first local fixture in this test process.
+    internal static void PrepareSharedMetadataReader() =>
+        MpvEngineIntegrationTests.RunOnPersistentSta(FlyleafBootstrap.EnsureInitialized);
+
     internal static void Write(string path)
     {
+        PrepareSharedMetadataReader();
         using var file = File.Create(path);
         file.Write("YUV4MPEG2 W32 H32 F25:1 Ip A1:1 C420jpeg\n"u8);
         var frame = new byte[32 * 32 * 3 / 2];

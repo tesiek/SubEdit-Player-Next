@@ -16,8 +16,9 @@ public partial class Form1
 
     private void UpdateSubtitleConversionAvailability()
     {
-        var canConvert = !SubtitleFormatConverter.IsSrtDocument(_subtitleEditor.Text) &&
-            SubtitleTimingFormatter.Detect(_subtitleEditor.Text).HasValue;
+        var text = _subtitleEditor.Text;
+        var canConvert = SubtitleFormatConverter.IsSrtDocument(text) ||
+            SubtitleTimingFormatter.Detect(text).HasValue;
         _convertSubtitleFormatMenuItem?.Enabled = canConvert;
         _correctSubtitlesMenuItem?.Enabled = !string.IsNullOrWhiteSpace(_subtitleEditor.Text);
         _goToSubtitleMenuItem?.Enabled = _subtitleDocument.Cues.Count > 0;

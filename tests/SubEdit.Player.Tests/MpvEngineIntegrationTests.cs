@@ -848,7 +848,7 @@ public sealed class MpvEngineIntegrationTests
         return thread;
     }
 
-    private static void RunOnPersistentSta(Action action)
+    internal static void RunOnPersistentSta(Action action)
     {
         _ = PersistentStaThread;
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1110,6 +1110,11 @@ public sealed class MpvEngineIntegrationTests
 
         public void Seek(long milliseconds, bool forward = false) => PositionMilliseconds = milliseconds;
         public void SeekPrecise(long milliseconds) => PositionMilliseconds = milliseconds;
+        public void SeekToEnd(long safePositionMilliseconds)
+        {
+            PositionMilliseconds = safePositionMilliseconds;
+            State = PlaybackState.Ended;
+        }
         public void StepFrameForward() => PositionMilliseconds += 42;
         public void StepFrameBackward() => PositionMilliseconds = Math.Max(0, PositionMilliseconds - 42);
         public void SetVolume(int volumePercent) { }
