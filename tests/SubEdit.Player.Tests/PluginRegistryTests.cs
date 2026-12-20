@@ -1,6 +1,5 @@
-using System.Reflection;
 using FlyleafLib;
-using FlyleafLib.Plugins;
+using SubEdit.Player.WinForms.Playback;
 using Xunit;
 
 namespace SubEdit.Player.Tests;
@@ -8,25 +7,18 @@ namespace SubEdit.Player.Tests;
 public class PluginRegistryTests
 {
     [Fact]
-    public void BuiltInRegistry_MatchesOriginalDiscoveryIncludingOrder()
-    {
-        var registryField = typeof(PluginsEngine).GetField(
-            "BuiltInPluginTypes", BindingFlags.Static | BindingFlags.NonPublic);
-        Assert.NotNull(registryField);
-        var registry = Assert.IsType<Type[]>(registryField.GetValue(null));
-        var pluginBaseType = typeof(PluginBase);
-        var originalDiscovery = pluginBaseType.Assembly.GetTypes()
-            .Where(type => pluginBaseType.IsAssignableFrom(type) && type.IsClass && !type.IsAbstract)
-            .ToArray();
-
-        Assert.Equal(3, registry.Length);
-        Assert.Equal(new[] { typeof(OpenDefault), typeof(OpenSubtitles), typeof(StreamSuggester) }, registry);
-        Assert.Equal(originalDiscovery, registry);
-        Assert.All(registry, type =>
+    public void Flyleaf_RegistersSubEditProviderWithoutExternalPlugins() =>
+        MpvEngineIntegrationTests.RunOnPersistentSta(() =>
         {
-            Assert.True(pluginBaseType.IsAssignableFrom(type));
-            Assert.True(type.IsClass);
-            Assert.False(type.IsAbstract);
+            FlyleafBootstrap.EnsureInitialized();
+
+            Assert.Null(Engine.Plugins.Folder);
+            Assert.False(Directory.Exists(Path.Combine(AppContext.BaseDirectory, "plugins")));
+            var provider = Assert.Single(Engine.Plugins.Types.Values,
+                type => type.Type.Assembly == typeof(SubEditTextSubtitleProvider).Assembly);
+            Assert.Equal(typeof(SubEditTextSubtitleProvider), provider.Type);
+            Assert.All(Engine.Plugins.Types.Values,
+                type => Assert.True(type.Type.Assembly == typeof(Engine).Assembly ||
+                                    type.Type == typeof(SubEditTextSubtitleProvider)));
         });
-    }
 }

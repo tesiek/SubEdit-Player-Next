@@ -511,7 +511,7 @@ public sealed class MpvEngineIntegrationTests
         var resolved = SubEdit.Player.WinForms.Diagnostics.ProgramDiagnosticsCollector.ReadKnownLibraryFiles(request.Snapshot.Libraries);
         string[] expectedOrder =
         [
-            "libmpv-2.dll", "FlyleafLib", "Flyleaf.FFmpeg.Bindings", "FFmpeg",
+            "libmpv-2.dll", "FlyleafLib", "Flyleaf.FFmpeg.ABI", "FFmpeg",
             "avcodec", "avformat", "avutil", "avfilter", "swresample", "swscale",
             "Scintilla.NET", "Scintilla.dll", "Lexilla.dll", "Vortice.D3DCompiler", "Vortice.Direct3D11",
             "Vortice.DirectComposition", "Vortice.MediaFoundation", "Vortice.XAudio2", "Vortice.Mathematics",

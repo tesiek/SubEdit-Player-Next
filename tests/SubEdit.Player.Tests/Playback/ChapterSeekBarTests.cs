@@ -21,7 +21,7 @@ public class ChapterSeekBarTests
     }
 
     [Fact]
-    public void Click_SingleLeftClick_FiresExactlyOneSeekCommitted_AndZeroPreviewSeekRequested()
+    public void Click_CommitsOnMouseDown_AndDoesNotSeekAgainOnRelease()
     {
         var seekBar = CreateSeekBar();
         var previewCount = 0;
@@ -35,6 +35,7 @@ public class ChapterSeekBarTests
         seekBar.SimulateMouseDown(100, 10);
 
         Assert.Equal(1, interactionStartedCount);
+        Assert.Equal(1, commitCount);
         Assert.True(seekBar.IsInteracting);
         Assert.False(seekBar.IsDragging);
         Assert.Equal(SeekBarInteractionState.Pressed, seekBar.InteractionState);
@@ -63,7 +64,7 @@ public class ChapterSeekBarTests
     }
 
     [Fact]
-    public void StationaryLongPress_WithoutMovement_FiresZeroPreviewSeekRequested_AndOneSeekCommittedOnMouseUp()
+    public void StationaryLongPress_OnlyCommitsInitialPosition()
     {
         var seekBar = CreateSeekBar();
         var previewCount = 0;
@@ -74,6 +75,8 @@ public class ChapterSeekBarTests
 
         seekBar.SimulateMouseDown(100, 10);
         Assert.Equal(SeekBarInteractionState.Pressed, seekBar.InteractionState);
+
+        Assert.Equal(1, commitCount);
 
         // Timer ticks multiple times while LMB is stationary
         seekBar.SimulateDragSeekTimerTick();
@@ -100,8 +103,10 @@ public class ChapterSeekBarTests
 
         seekBar.SimulateMouseDown(100, 10);
 
+        var initialPosition = seekBar.IntendedValue;
         // Move by 2 pixels (within 10x10 drag size box)
         seekBar.SimulateMouseMove(102, 10);
+        Assert.Equal(initialPosition, seekBar.IntendedValue);
         Assert.Equal(SeekBarInteractionState.Pressed, seekBar.InteractionState);
 
         seekBar.SimulateDragSeekTimerTick();
@@ -114,7 +119,7 @@ public class ChapterSeekBarTests
     }
 
     [Fact]
-    public void Drag_BeyondThreshold_EntersDragging_FiresPreviewOnTimerTick_AndOneSeekCommittedOnMouseUp()
+    public void Drag_CommitsInitialPosition_PreviewsOnTimer_AndCommitsFinalPosition()
     {
         var seekBar = CreateSeekBar();
         var previewCount = 0;
@@ -139,7 +144,7 @@ public class ChapterSeekBarTests
         seekBar.SimulateMouseUp(150, 10);
 
         Assert.Equal(1, previewCount);
-        Assert.Equal(1, commitCount);
+        Assert.Equal(2, commitCount);
         Assert.Equal(SeekBarInteractionState.Idle, seekBar.InteractionState);
     }
 
@@ -199,7 +204,7 @@ public class ChapterSeekBarTests
     }
 
     [Fact]
-    public void CancelInteraction_DuringPressed_StopsInteraction_FiresZeroSeekCommitted()
+    public void CancelInteraction_DuringPressed_StopsInteraction_WithoutFurtherSeek()
     {
         var seekBar = CreateSeekBar();
         var commitCount = 0;
@@ -217,11 +222,11 @@ public class ChapterSeekBarTests
 
         seekBar.SimulateMouseUp(100, 10);
 
-        Assert.Equal(0, commitCount);
+        Assert.Equal(1, commitCount);
     }
 
     [Fact]
-    public void CancelInteraction_DuringDragging_StopsInteraction_FiresZeroSeekCommitted()
+    public void CancelInteraction_DuringDragging_StopsInteraction_WithoutFurtherSeek()
     {
         var seekBar = CreateSeekBar();
         var commitCount = 0;
@@ -240,11 +245,11 @@ public class ChapterSeekBarTests
 
         seekBar.SimulateMouseUp(150, 10);
 
-        Assert.Equal(0, commitCount);
+        Assert.Equal(1, commitCount);
     }
 
     [Fact]
-    public void CaptureLoss_WithoutCancel_FiresExactlyOneSeekCommitted()
+    public void CaptureLoss_DuringDrag_CommitsFinalPosition()
     {
         var seekBar = CreateSeekBar();
         var commitCount = 0;
@@ -256,12 +261,28 @@ public class ChapterSeekBarTests
 
         seekBar.SimulateCaptureLoss();
 
+        Assert.Equal(2, commitCount);
+        Assert.Equal(SeekBarInteractionState.Idle, seekBar.InteractionState);
+    }
+
+    [Fact]
+    public void CaptureLoss_DuringPress_DoesNotSeekAgain()
+    {
+        using var seekBar = CreateSeekBar();
+        var commitCount = 0;
+        seekBar.SeekCommitted += (_, _) => commitCount++;
+
+        seekBar.SimulateMouseDown(50, 10);
+        Assert.Equal(1, commitCount);
+        seekBar.SimulateCaptureLoss();
+        seekBar.SimulateMouseUp(50, 10);
+
         Assert.Equal(1, commitCount);
         Assert.Equal(SeekBarInteractionState.Idle, seekBar.InteractionState);
     }
 
     [Fact]
-    public void CaptureLoss_AfterCancel_DoesNotFireSeekCommitted()
+    public void CaptureLoss_AfterCancel_DoesNotSeekAgain()
     {
         var seekBar = CreateSeekBar();
         var commitCount = 0;
@@ -274,7 +295,7 @@ public class ChapterSeekBarTests
         seekBar.CancelInteraction();
         seekBar.SimulateCaptureLoss();
 
-        Assert.Equal(0, commitCount);
+        Assert.Equal(1, commitCount);
     }
 
     [Fact]
@@ -308,12 +329,12 @@ public class ChapterSeekBarTests
 
         seekBar.SimulateMouseUp(150, 10);
 
-        // Final commit executes exactly once
-        Assert.Equal(1, executedCommits);
+        // The initial and final PRECISE are both sent while stopped.
+        Assert.Equal(2, executedCommits);
     }
 
     [Fact]
-    public void Drag_ReleaseOutsideControlBounds_ClampsValueAndCommitsExactlyOnce()
+    public void Drag_ReleaseOutsideControlBounds_ClampsFinalCommit()
     {
         var seekBar = CreateSeekBar(width: 200, minimum: 0, maximum: 1000);
         var commitCount = 0;
@@ -331,7 +352,7 @@ public class ChapterSeekBarTests
         seekBar.SimulateMouseMove(450, -50);
         seekBar.SimulateMouseUp(450, -50);
 
-        Assert.Equal(1, commitCount);
+        Assert.Equal(2, commitCount);
         Assert.Equal(1000, committedValue);
         Assert.Equal(SeekBarInteractionState.Idle, seekBar.InteractionState);
     }

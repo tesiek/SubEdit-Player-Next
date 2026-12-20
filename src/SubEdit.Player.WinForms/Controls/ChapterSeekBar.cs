@@ -42,8 +42,10 @@ internal sealed class ChapterSeekBar : Control
     private SeekBarInteractionState _interactionState = SeekBarInteractionState.Idle;
     private Rectangle _dragBox;
     private int? _intendedValue;
+    private double? _intendedTrackRatio;
     private bool _hasPreviewSeek;
     private int? _lastPreviewSeekValue;
+    private int? _lastDispatchedPreviewValue;
     private bool _isCommitting;
     private bool _isCancelled;
     private readonly System.Windows.Forms.Timer _dragSeekTimer = new() { Interval = DragSeekIntervalMilliseconds };
@@ -69,6 +71,8 @@ internal sealed class ChapterSeekBar : Control
     internal Action<int>? WheelStep { get; set; }
 
     internal event EventHandler? InteractionStarted;
+    internal event EventHandler? DragStarted;
+    internal event EventHandler? InteractionCancelled;
 
     internal event EventHandler? PreviewSeekRequested;
 
@@ -91,6 +95,14 @@ internal sealed class ChapterSeekBar : Control
     [System.ComponentModel.DesignerSerializationVisibility(
         System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal int? IntendedValue => _intendedValue;
+
+    internal bool IsFinalTargetAlreadyPreviewed =>
+        _lastDispatchedPreviewValue.HasValue && _lastDispatchedPreviewValue == _intendedValue;
+
+    internal void MarkPreviewSeekDispatched() => _lastDispatchedPreviewValue = _lastPreviewSeekValue;
+
+    internal long? GetIntendedPositionMilliseconds(long duration) =>
+        _intendedTrackRatio is { } ratio ? PositionFromTrackRatio(ratio, duration) : null;
 
     [System.ComponentModel.DesignerSerializationVisibility(
         System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -199,6 +211,7 @@ internal sealed class ChapterSeekBar : Control
             _isCommitting = false;
             _hasPreviewSeek = false;
             _lastPreviewSeekValue = null;
+            _lastDispatchedPreviewValue = null;
             var dragSize = DragSize;
             _dragBox = new Rectangle(
                 e.X - (dragSize.Width / 2),
@@ -210,6 +223,7 @@ internal sealed class ChapterSeekBar : Control
             SetValueFromX(e.X);
             _intendedValue = _value;
             InteractionStarted?.Invoke(this, EventArgs.Empty);
+            SeekCommitted?.Invoke(this, EventArgs.Empty);
             return;
         }
 
@@ -250,14 +264,15 @@ internal sealed class ChapterSeekBar : Control
             if (!_dragBox.Contains(e.Location))
             {
                 _interactionState = SeekBarInteractionState.Dragging;
+                DragStarted?.Invoke(this, EventArgs.Empty);
+                if (_interactionState != SeekBarInteractionState.Dragging)
+                {
+                    return;
+                }
+
                 SetValueFromX(e.X);
                 _intendedValue = _value;
                 StartPreviewSeekTimerIfNeeded();
-            }
-            else
-            {
-                SetValueFromX(e.X);
-                _intendedValue = _value;
             }
 
             return;
@@ -278,9 +293,13 @@ internal sealed class ChapterSeekBar : Control
     {
         if (e.Button == MouseButtons.Left && _interactionState != SeekBarInteractionState.Idle && !_isCancelled)
         {
-            SetValueFromX(e.X);
-            _intendedValue = _value;
-            CommitInteraction();
+            if (_interactionState == SeekBarInteractionState.Dragging)
+            {
+                SetValueFromX(e.X);
+                _intendedValue = _value;
+            }
+
+            FinishInteraction();
             return;
         }
 
@@ -293,13 +312,14 @@ internal sealed class ChapterSeekBar : Control
 
         if (!Capture && _interactionState != SeekBarInteractionState.Idle && !_isCancelled && !_isCommitting)
         {
-            CommitInteraction();
+            FinishInteraction();
         }
     }
 
     internal void CancelInteraction()
     {
         _hoverCard?.Hide();
+        InteractionCancelled?.Invoke(this, EventArgs.Empty);
         if (_interactionState == SeekBarInteractionState.Idle && !_isCancelled)
         {
             return;
@@ -309,8 +329,10 @@ internal sealed class ChapterSeekBar : Control
         _dragSeekTimer.Stop();
         _interactionState = SeekBarInteractionState.Idle;
         _intendedValue = null;
+        _intendedTrackRatio = null;
         _hasPreviewSeek = false;
         _lastPreviewSeekValue = null;
+        _lastDispatchedPreviewValue = null;
 
         if (Capture)
         {
@@ -318,13 +340,14 @@ internal sealed class ChapterSeekBar : Control
         }
     }
 
-    private void CommitInteraction()
+    private void FinishInteraction()
     {
         if (_interactionState == SeekBarInteractionState.Idle || _isCancelled || _isCommitting)
         {
             return;
         }
 
+        var wasDragging = _interactionState == SeekBarInteractionState.Dragging;
         _isCommitting = true;
         try
         {
@@ -336,13 +359,18 @@ internal sealed class ChapterSeekBar : Control
                 Capture = false;
             }
 
-            SeekCommitted?.Invoke(this, EventArgs.Empty);
+            if (wasDragging)
+            {
+                SeekCommitted?.Invoke(this, EventArgs.Empty);
+            }
         }
         finally
         {
             _intendedValue = null;
+            _intendedTrackRatio = null;
             _hasPreviewSeek = false;
             _lastPreviewSeekValue = null;
+            _lastDispatchedPreviewValue = null;
             _isCommitting = false;
             _isCancelled = false;
         }
@@ -468,7 +496,7 @@ internal sealed class ChapterSeekBar : Control
             return;
         }
 
-        var position = (long)Math.Round(_durationMilliseconds * GetTrackRatio(location.X));
+        var position = PositionFromTrackRatio(GetTrackRatio(location.X), _durationMilliseconds);
         var pointer = PointToScreen(location);
         var bar = RectangleToScreen(ClientRectangle);
         var screen = Screen.FromPoint(pointer);
@@ -484,9 +512,14 @@ internal sealed class ChapterSeekBar : Control
         if (!wasVisible && _hoverCard.Visible) HoverPreviewShown?.Invoke(this, EventArgs.Empty);
     }
 
+    private static long PositionFromTrackRatio(double ratio, long duration) =>
+        (long)Math.Round(ratio * duration);
+
     private void SetValueFromX(int x)
     {
-        var calculatedValue = _minimum + (int)Math.Round((_maximum - _minimum) * GetTrackRatio(x));
+        var ratio = GetTrackRatio(x);
+        var calculatedValue = _minimum + (int)Math.Round((_maximum - _minimum) * ratio);
+        _intendedTrackRatio = ratio;
         _intendedValue = calculatedValue;
         Value = calculatedValue;
     }

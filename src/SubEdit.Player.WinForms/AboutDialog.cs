@@ -43,7 +43,7 @@ internal sealed class AboutDialog : SubEditDialog
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 18f));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40f));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 18f));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40f));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22f));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34f));
 
@@ -59,7 +59,7 @@ internal sealed class AboutDialog : SubEditDialog
             Dock = DockStyle.Fill,
             Margin = Padding.Empty,
             Padding = Padding.Empty,
-            RowCount = 2
+            RowCount = 1
         };
         authorLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         authorLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
@@ -82,10 +82,7 @@ internal sealed class AboutDialog : SubEditDialog
             RowCount = 2
         };
         linksLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        linksLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
-        linksLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
         linksLayout.Controls.Add(CreateLink("https://subedit.com.pl", "https://subedit.com.pl"), 0, 0);
-        linksLayout.Controls.Add(CreateLink("subedit@subedit.pl", "mailto:subedit@subedit.pl"), 0, 1);
         layout.Controls.Add(linksLayout, 0, 9);
 
         var okButton = new Button

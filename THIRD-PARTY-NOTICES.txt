@@ -36,32 +36,31 @@ libmpv v0.42.0 LGPL (libmpv-2.dll, Windows x86-64, client API 2.6)
   Complete corresponding source for this binary, including its embedded
   dependencies and build inputs, has not been verified.
 
-FlyleafLib 3.11.8 (local SubEdit fork)
-  Upstream author/copyright: SuRGeoNix, copyright 2026.
-  Local modifications: SubEdit-Player Next project (TSS).
-  License: LGPL-3.0-or-later. Both the full LGPLv3 and GPLv3 are below.
-  Upstream: https://github.com/SuRGeoNix/Flyleaf
-  Base source commit: ffa8c630b64c5449586be911d52ad9ae9551e1c8.
-  This base is not identical to the later upstream v3.11.8 tag.
+FlyleafLib 3.12.8 (official NuGet package, unmodified)
+  Copyright: SuRGeoNix and contributors.
+  License: LGPL-3.0-or-later. See L02 and L01.
+  Package: https://www.nuget.org/packages/FlyleafLib/3.12.8
+  Package source: https://github.com/SuRGeoNix/Flyleaf/tree/5f1ac8741274e3be78ad22561bc4b233c579de5c
+  Release tag commit: 487572a7b64afddb6d82ced76c921e7c51b8d075.
 
 Scintilla.NET / Scintilla5.NET 7.0.0 (locally modified wrapper)
   Copyright (c) 2017 Jacob Slusser; 2020-2022 VPKSoft; 2023 desjarlais.
   License: MIT. Original copyright and permission text reproduced below.
   Upstream: https://github.com/desjarlais/Scintilla.NET
 
-Scintilla x64 5.6.9 and Lexilla x64 5.5.5
+Scintilla x64 5.7.0 and Lexilla x64 5.6.0
   Copyright 1998-2021 by Neil Hodgson.
   License: License for Lexilla, Scintilla, and SciTE; complete text below.
   Upstream: https://www.scintilla.org/
 
-FFmpeg N-126175-g0056dd32fd-20260816 (six native x64 DLLs)
+FFmpeg N-129222-g53b08558ea-flyleaf (six native x64 DLLs)
   Copyright: the FFmpeg developers and individual contributors.
-  Actual DLL exports report: GPL version 3 or later.
-  Upstream: https://ffmpeg.org/ and https://github.com/FFmpeg/FFmpeg
-  Supplied by SuRGeoNix with the official Flyleaf v3.11.8 release.
-  SubEdit-Player Next uses these original binaries without modification or
-  recompilation.
-  The full GPLv3 text is below. Source/dependency limitations are in section 3.
+  Actual DLL exports report: LGPL version 3 or later.
+  Bundle: https://github.com/SuRGeoNix/Flyleaf/releases/tag/flyleaf-v1.0.8
+  Archive SHA-256: 16820b3675f54f44294a3cb3e96ef363953c29c2330f9a6486cb2b5e7d602cd1
+  We use the original six DLLs for LoadProfile.Filters. avdevice and player
+  plugins from the original archive are not required or distributed.
+  See L02 and L01. Source/dependency limitations are in section 3.
 
 .NET apphost and .NET runtime notices
   Copyright (c) .NET Foundation and Contributors.
@@ -70,7 +69,7 @@ FFmpeg N-126175-g0056dd32fd-20260816 (six native x64 DLLs)
   The full Desktop Runtime is installed separately, not bundled in this ZIP.
 
 Managed runtime NuGet packages (exact resolved versions):
-  Flyleaf.FFmpeg.Bindings/9.0.0
+  Flyleaf.FFmpeg.ABI/9.0.0
     Authors from package metadata: SuRGeoNix
     License: LGPL-3.0-or-later
 
@@ -120,70 +119,43 @@ Managed runtime NuGet packages (exact resolved versions):
 
 2. LOCAL MODIFICATIONS AND LGPL LIBRARIES
 
-FlyleafLib is modified, not the unmodified upstream binary.
-The SubEdit fork includes its neutral playback integration, net10 build changes,
-the static built-in plugin registry, accurate-seek arbitration/cancellation,
-decoder frame bookkeeping and the renderer initialization guard.
-
-Additional Flyleaf modifications (2026-10-25):
-  Player.CloseMedia performs Close while preserving the renderer's D3D11 device,
-  swap chain and DirectComposition resources. The video decoder is closed and
-  its renderer-side software conversion buffers are released.
-  Renderer.VP.D3.FFmpeg.cs releases ffFrames and ffTexture through
-  FFmpegFramesDispose; ReleaseVideoFrames also disposes per-frame render
-  resources through Frames.Dispose.
-  This cleanup is used by CloseMedia; the graphics presentation chain remains.
-  It implements the Close-without-white-flash behavior and releases
-  the former decoder surfaces.
-  Relevant source files: MediaPlayer/Player.Playback.cs and
-  MediaFramework/MediaRenderer/Renderer.VP.D3.FFmpeg.cs.
-  Application integration: Playback/FlyleafPlaybackEngine.cs calls CloseMedia.
+FlyleafLib is the unmodified official NuGet binary. SubEdit registers its
+text subtitle provider through Flyleaf's public API from the application DLL.
 
 Scintilla.NET has a local UTF-8 wrapper fix. Upstream native Scintilla/Lexilla
 binaries are unchanged. The source tree retains its original license files and
-SUBEDIT_PATCH.md. Flyleaf's original license remains with its source tree.
+SUBEDIT_PATCH.md. Flyleaf's license is reproduced below.
 
 The LGPL libraries are dynamically linked DLLs. This distribution does not
 prohibit replacement with interface-compatible modified versions or reverse
 engineering for debugging modifications where permitted by the LGPL.
-Source publication must include the actual local fork changes and applicable
-source/build information.
+The upstream Flyleaf source reference is listed in sections 1 and 3.
 
 3. SOURCE AVAILABILITY AND FFMPEG BUILD IDENTITY
 
 No complete, verified Corresponding Source bundle or equivalent verified access
-has been established for the supplied patched FFmpeg build.
-The following are provenance/reference links, NOT a claim that they alone form
-complete Corresponding Source for these DLLs:
-  https://github.com/SuRGeoNix/Flyleaf/releases/tag/v3.11.8
-  https://github.com/FFmpeg/FFmpeg/commit/0056dd32fd94e739e14bb3c463c68ebe806dfd1d
-  https://github.com/BtbN/FFmpeg-Builds
+has been established for the supplied patched native build. The following
+provenance references do not establish completeness:
+  https://github.com/SuRGeoNix/Flyleaf/releases/tag/flyleaf-v1.0.8
+  https://github.com/FFmpeg/FFmpeg/commit/53b08558ea30c36e3fc83b85dc66863045daf221
 
-The supplier describes FFmpeg as patched for a .NET issue. The exact patch stack,
-build recipe and dependency source/notice mapping for this binary are not fully
-verified.
+The supplier describes the DLLs as a custom Windows LGPL build with patches
+and optimizations. The exact patch stack, recipe and source/notice mapping
+for statically incorporated dependencies remain unverified.
 
-The configure line enables additional libraries including iconv, zlib, libxml2,
-fontconfig, harfbuzz, freetype, fribidi, vorbis, gmp, lzma, lcevc-dec, aom,
-aribb24, avisynth, dav1d, davs2, dvdread, dvdnav, gme, aribcaption, ass, bluray,
-jxl, opus, rist, ssh, vpx, openmpt, rubberband, soxr, srt, uavs3d and zvbi.
-Their exact embedded versions, contributed objects, copyright notices and all
-applicable per-file terms have not been fully confirmed for this build.
+Flyleaf.FFmpeg.ABI 9.0.0 managed package source:
+  https://github.com/SuRGeoNix/Flyleaf.FFmpeg.ABI/tree/764b7ee584695691675038ef67ab28b09cad81a2
 
-Flyleaf.FFmpeg.Bindings 9.0.0 package metadata identifies this source revision:
-  https://github.com/SuRGeoNix/Flyleaf.FFmpeg.Generator/tree/045efe3b580afd107a4a65c2ed15ac917d760325
-This link concerns the managed bindings; it is not the source of native FFmpeg.
+FFmpeg configure line (from avutil_configuration):
+--prefix=/ffbuild/prefix --pkg-config-flags=--static --pkg-config=pkg-config --cross-prefix=x86_64-w64-mingw32- --arch=x86_64 --target-os=mingw32 --enable-version3 --disable-debug --enable-shared --disable-static --disable-w32threads --enable-pthreads --enable-iconv --enable-zlib --enable-libxml2 --enable-libvmaf --enable-fontconfig --enable-libharfbuzz --enable-libfreetype --enable-libfribidi --enable-lcms2 --enable-vulkan --enable-libdav1d --enable-libvorbis --enable-librav1e --enable-librsvg --disable-libxcb --disable-xlib --disable-libpulse --enable-gmp --enable-lzma --enable-liblcevc-dec --enable-opencl --enable-amf --enable-libaom --disable-avisynth --enable-chromaprint --disable-libdavs2 --disable-libdvdread --disable-libdvdnav --disable-libfdk-aac --enable-ffnvcodec --enable-cuda-llvm --disable-frei0r --enable-libgme --enable-libkvazaar --enable-libaribb24 --enable-libaribcaption --enable-libass --enable-libbluray --enable-libcurl --enable-libjxl --enable-libmp3lame --enable-libopus --enable-libplacebo --enable-librist --enable-libssh --enable-libtheora --enable-libvpx --enable-libwebp --enable-libzmq --enable-lv2 --enable-libvpl --enable-openal --enable-liboapv --enable-libopencore-amrnb --enable-libopencore-amrwb --enable-libopenh264 --enable-libopenjpeg --enable-libopenmpt --disable-librubberband --enable-schannel --enable-sdl2 --enable-libsnappy --enable-libsoxr --enable-libsrt --enable-libsvtav1 --enable-libtwolame --enable-libuavs3d --disable-libdrm --enable-vaapi --enable-vapoursynth --disable-libvidstab --enable-libvvenc --disable-whisper --disable-libx264 --disable-libx265 --disable-libxavs2 --disable-libxvid --enable-libzimg --disable-libzvbi --disable-encoders --disable-vulkan --disable-vdpau --disable-vaapi --disable-d3d12va --disable-cuvid --disable-dxva2 --disable-nvenc --disable-nvdec --disable-ffplay --disable-libaom --disable-libopenjpeg --disable-libopenh264 --disable-libopencore-amrnb --disable-libopencore-amrwb --disable-libvmaf --disable-libplacebo --disable-librav1e --disable-libsvtav1 --disable-libkvazaar --disable-libvvenc --disable-liboapv --disable-chromaprint --disable-lv2 --disable-openal --disable-opencl --disable-cuda-llvm --disable-amf --disable-ffnvcodec --disable-filter=addroi --disable-filter=alphaextract --disable-filter=alphamerge --disable-filter=amplify --disable-filter=ass --disable-filter=atadenoise --disable-filter=avgblur --disable-filter=avgblur_opencl --disable-filter=avgblur_vulkan --disable-filter=backgroundkey --disable-filter=bbox --disable-filter=bench --disable-filter=bilateral --disable-filter=bilateral_cuda --disable-filter=bitplanenoise --disable-filter=blackdetect --disable-filter=blackdetect_vulkan --disable-filter=blackframe --disable-filter=blend --disable-filter=blend_vulkan --disable-filter=blockdetect --disable-filter=blurdetect --disable-filter=bm3d --disable-filter=boxblur --disable-filter=boxblur_opencl --disable-filter=bwdif --disable-filter=bwdif_cuda --disable-filter=bwdif_vulkan --disable-filter=cas --disable-filter=ccrepack --disable-filter=chromaber_vulkan --disable-filter=chromahold --disable-filter=chromakey --disable-filter=chromakey_cuda --disable-filter=chromanr --disable-filter=chromashift --disable-filter=ciescope --disable-filter=codecview --disable-filter=colorbalance --disable-filter=colorchannelmixer --disable-filter=colorcontrast --disable-filter=colorcorrect --disable-filter=colordetect --disable-filter=colorize --disable-filter=colorkey --disable-filter=colorkey_opencl --disable-filter=colorhold --disable-filter=colorlevels --disable-filter=colormap --disable-filter=colormatrix --disable-filter=colorspace --disable-filter=colorspace_cuda --disable-filter=colortemperature --disable-filter=convolution --disable-filter=convolution_opencl --disable-filter=convolve --disable-filter=copy --disable-filter=coreimage --disable-filter=corr --disable-filter=cover_rect --disable-filter=crop --disable-filter=cropdetect --disable-filter=cue --disable-filter=curves --disable-filter=datascope --disable-filter=dblur --disable-filter=dctdnoiz --disable-filter=deband --disable-filter=deblock --disable-filter=decimate --disable-filter=deconvolve --disable-filter=dedot --disable-filter=deflate --disable-filter=deflicker --disable-filter=deinterlace_qsv --disable-filter=deinterlace_d3d12 --disable-filter=deinterlace_vaapi --disable-filter=dejudder --disable-filter=delogo --disable-filter=denoise_vaapi --disable-filter=derain --disable-filter=deshake --disable-filter=deshake_opencl --disable-filter=despill --disable-filter=detelecine --disable-filter=dilation --disable-filter=dilation_opencl --disable-filter=displace --disable-filter=dnn_classify --disable-filter=dnn_detect --disable-filter=dnn_processing --disable-filter=doubleweave --disable-filter=drawbox --disable-filter=drawgraph --disable-filter=drawgrid --disable-filter=drawtext --disable-filter=drawvg --disable-filter=edgedetect --disable-filter=elbg --disable-filter=entropy --disable-filter=epx --disable-filter=eq --disable-filter=erosion --disable-filter=erosion_opencl --disable-filter=estdif --disable-filter=exposure --disable-filter=extractplanes --disable-filter=fade --disable-filter=feedback --disable-filter=fftdnoiz --disable-filter=fftfilt --disable-filter=field --disable-filter=fieldhint --disable-filter=fieldmatch --disable-filter=fieldorder --disable-filter=fillborders --disable-filter=find_rect --disable-filter=flip_vulkan --disable-filter=floodfill --disable-filter=fps --disable-filter=framepack --disable-filter=framerate --disable-filter=framestep --disable-filter=freezedetect --disable-filter=freezeframes --disable-filter=frei0r --disable-filter=fruc_vulkan --disable-filter=fspp --disable-filter=fsync --disable-filter=gainmap --disable-filter=gblur --disable-filter=gblur_vulkan --disable-filter=geq --disable-filter=gradfun --disable-filter=graphmonitor --disable-filter=grayworld --disable-filter=greyedge --disable-filter=guided --disable-filter=haldclut --disable-filter=hflip --disable-filter=hflip_vulkan --disable-filter=histeq --disable-filter=histogram --disable-filter=hqdn3d --disable-filter=hqx --disable-filter=hstack --disable-filter=hsvhold --disable-filter=hsvkey --disable-filter=hue --disable-filter=huesaturation --disable-filter=hwdownload --disable-filter=hwmap --disable-filter=hwupload --disable-filter=hwupload_cuda --disable-filter=hysteresis --disable-filter=iccdetect --disable-filter=iccgen --disable-filter=identity --disable-filter=idet --disable-filter=il --disable-filter=inflate --disable-filter=interlace --disable-filter=interlace_vulkan --disable-filter=interleave --disable-filter=kerndeint --disable-filter=kirsch --disable-filter=lagfun --disable-filter=latency --disable-filter=latticepal --disable-filter=lcevc --disable-filter=lenscorrection --disable-filter=lensfun --disable-filter=libplacebo --disable-filter=libplacebo_scene --disable-filter=libvmaf --disable-filter=libvmaf_cuda --disable-filter=limitdiff --disable-filter=limiter --disable-filter=loop --disable-filter=lumakey --disable-filter=lut --disable-filter=lut1d --disable-filter=lut2 --disable-filter=lut3d --disable-filter=lutrgb --disable-filter=lutyuv --disable-filter=maskedclamp --disable-filter=maskedmax --disable-filter=maskedmerge --disable-filter=maskedmin --disable-filter=maskedthreshold --disable-filter=maskfun --disable-filter=mcdeint --disable-filter=median --disable-filter=mergeplanes --disable-filter=mestimate --disable-filter=mestimate_d3d12 --disable-filter=metadata --disable-filter=midequalizer --disable-filter=minterpolate --disable-filter=mix --disable-filter=monochrome --disable-filter=morpho --disable-filter=mpdecimate --disable-filter=msad --disable-filter=multiply --disable-filter=negate --disable-filter=nlmeans --disable-filter=nlmeans_opencl --disable-filter=nlmeans_vulkan --disable-filter=nnedi --disable-filter=noformat --disable-filter=noise --disable-filter=normalize --disable-filter=ocr --disable-filter=ocv --disable-filter=oscilloscope --disable-filter=ocio --disable-filter=overlay --disable-filter=overlay_opencl --disable-filter=overlay_qsv --disable-filter=overlay_vaapi --disable-filter=overlay_vulkan --disable-filter=overlay_cuda --disable-filter=owdenoise --disable-filter=pad --disable-filter=pad_cuda --disable-filter=pad_opencl --disable-filter=palettegen --disable-filter=paletteuse --disable-filter=perms --disable-filter=perspective --disable-filter=phase --disable-filter=photosensitivity --disable-filter=pixdesctest --disable-filter=pixelize --disable-filter=pixscope --disable-filter=pp7 --disable-filter=premultiply --disable-filter=premultiply_dynamic --disable-filter=prewitt --disable-filter=prewitt_opencl --disable-filter=procamp_vaapi --disable-filter=program_opencl --disable-filter=pseudocolor --disable-filter=psnr --disable-filter=pullup --disable-filter=qp --disable-filter=qrencode --disable-filter=quirc --disable-filter=random --disable-filter=readeia608 --disable-filter=readvitc --disable-filter=realtime --disable-filter=remap --disable-filter=remap_opencl --disable-filter=removegrain --disable-filter=removelogo --disable-filter=repeatfields --disable-filter=reverse --disable-filter=rgbashift --disable-filter=roberts --disable-filter=roberts_opencl --disable-filter=rotate --disable-filter=sab --disable-filter=vpp_amf --disable-filter=sr_amf --disable-filter=frc_amf --disable-filter=vqe_amf --disable-filter=scale_cuda --disable-filter=scale_d3d11 --disable-filter=scale_d3d12 --disable-filter=scale_qsv --disable-filter=scale_vaapi --disable-filter=scale_vt --disable-filter=scale_vulkan --disable-filter=scale2ref --disable-filter=scdet --disable-filter=scdet_vulkan --disable-filter=scharr --disable-filter=scroll --disable-filter=segment --disable-filter=select --disable-filter=selectivecolor --disable-filter=sendcmd --disable-filter=separatefields --disable-filter=setdar --disable-filter=setfield --disable-filter=setparams --disable-filter=setpts --disable-filter=setrange --disable-filter=setsar --disable-filter=settb --disable-filter=sharpness_vaapi --disable-filter=shear --disable-filter=showinfo --disable-filter=showpalette --disable-filter=shuffleframes --disable-filter=shufflepixels --disable-filter=shuffleplanes --disable-filter=sidedata --disable-filter=signalstats --disable-filter=signature --disable-filter=siti --disable-filter=smartblur --disable-filter=sobel --disable-filter=sobel_opencl --disable-filter=split --disable-filter=spp --disable-filter=sr --disable-filter=ssim --disable-filter=ssim360 --disable-filter=stereo3d --disable-filter=streamselect --disable-filter=subtitles --disable-filter=super2xsai --disable-filter=swaprect --disable-filter=swapuv --disable-filter=tblend --disable-filter=telecine --disable-filter=thistogram --disable-filter=threshold --disable-filter=thumbnail --disable-filter=thumbnail_cuda --disable-filter=tile --disable-filter=tiltandshift --disable-filter=tinterlace --disable-filter=tlut2 --disable-filter=tmedian --disable-filter=tmidequalizer --disable-filter=tmix --disable-filter=tonemap --disable-filter=tonemap_opencl --disable-filter=tonemap_vaapi --disable-filter=tpad --disable-filter=transpose --disable-filter=transpose_cuda --disable-filter=transpose_opencl --disable-filter=transpose_vaapi --disable-filter=transpose_vt --disable-filter=transpose_vulkan --disable-filter=trim --disable-filter=unpremultiply --disable-filter=unsharp --disable-filter=unsharp_opencl --disable-filter=untile --disable-filter=uspp --disable-filter=v360 --disable-filter=v360_vulkan --disable-filter=vaguedenoiser --disable-filter=varblur --disable-filter=vectorscope --disable-filter=vflip --disable-filter=vflip_vulkan --disable-filter=vfrdet --disable-filter=vibrance --disable-filter=vidstabdetect --disable-filter=vidstabtransform --disable-filter=vif --disable-filter=vignette --disable-filter=vmafmotion --disable-filter=vpp_qsv --disable-filter=vstack --disable-filter=w3fdif --disable-filter=waveform --disable-filter=weave --disable-filter=xbr --disable-filter=xcorrelate --disable-filter=xfade --disable-filter=xfade_opencl --disable-filter=xfade_vulkan --disable-filter=xmedian --disable-filter=xpsnr --disable-filter=xstack --disable-filter=yadif --disable-filter=yadif_cuda --disable-filter=yadif_videotoolbox --disable-filter=yaepblur --disable-filter=zmq --disable-filter=zoompan --disable-filter=zscale --disable-filter=hstack_vaapi --disable-filter=vstack_vaapi --disable-filter=xstack_vaapi --disable-filter=hstack_qsv --disable-filter=vstack_qsv --disable-filter=xstack_qsv --disable-filter=pad_vaapi --disable-filter=drawbox_vaapi --extra-cflags=-DLIBTWOLAME_STATIC --extra-cxxflags= --extra-libs=-lgomp --extra-ldflags=-pthread --extra-ldexeflags= --cc=x86_64-w64-mingw32-gcc --cxx=x86_64-w64-mingw32-g++ --ar=x86_64-w64-mingw32-gcc-ar --ranlib=x86_64-w64-mingw32-gcc-ranlib --nm=x86_64-w64-mingw32-gcc-nm --extra-version=flyleaf
 
-FFmpeg configure line (read from the supplied DLLs):
---disable-encoders --disable-vulkan --disable-videotoolbox --disable-vdpau --disable-vaapi --disable-d3d12va --disable-cuvid --disable-dxva2 --disable-cuda-llvm --disable-audiotoolbox --disable-amf --disable-appkit --disable-avfoundation --disable-ffnvcodec --disable-nvdec --disable-nvenc --disable-mediafoundation --enable-gpl --enable-version3 --disable-debug --enable-shared --disable-static --disable-w32threads --enable-pthreads --enable-iconv --enable-zlib --enable-libxml2 --enable-fontconfig --enable-libharfbuzz --enable-libfreetype --enable-libfribidi --enable-libvorbis --disable-libxcb --disable-xlib --disable-libpulse --enable-gmp --enable-lzma --enable-liblcevc-dec --enable-libaom --enable-libaribb24 --enable-avisynth --enable-libdav1d --enable-libdavs2 --enable-libdvdread --enable-libdvdnav --disable-libfdk-aac --enable-libgme --enable-libaribcaption --enable-libass --enable-libbluray --enable-libjxl --enable-libopus --enable-librist --enable-libssh --enable-libvpx --enable-libopenmpt --enable-librubberband --enable-schannel --enable-libsoxr --enable-libsrt --enable-libuavs3d --disable-libdrm --disable-whisper --enable-libzvbi --prefix=/ffbuild/prefix --pkg-config-flags=--static --pkg-config=pkg-config --cross-prefix=x86_64-w64-mingw32- --arch=x86_64 --target-os=mingw32 --extra-cxxflags= --extra-libs=-lgomp --extra-ldflags=-pthread --extra-ldexeflags= --cc=x86_64-w64-mingw32-gcc --cxx=x86_64-w64-mingw32-g++ --ar=x86_64-w64-mingw32-gcc-ar --ranlib=x86_64-w64-mingw32-gcc-ranlib --nm=x86_64-w64-mingw32-gcc-nm --extra-version=20260816
-
-SHA-256 of the unchanged native FFmpeg DLLs:
-  avcodec-63.dll: 7D60586963B8847ADA9A24D728477741E0D8E82A7A7F9A6FC6BE4C5AF7D32E3F
-  avfilter-12.dll: 160A624BCCDE65CFD8AA2E1236130CEF5B41142D03FF37D1930ABFDE6B15782A
-  avformat-63.dll: 62C1D67E1CB1EC1383C944AF8EA16310D248231CE282129C3E85ACB9C2287334
-  avutil-61.dll: AC9C0A6B0A88CB8372C9F9C9DCFCEA2F063775CCC96B953D1ACC1FE1B37450BF
-  swresample-7.dll: 62966C9E02E4338C6AFA5E6D8A61120D97976261F2450730DB2FB6C05471D4F8
-  swscale-10.dll: 72CAA6BC65D38B1575E77F6D63E70C6D5DCF47D308387ECFB8A592FA5A9A70B3
+SHA-256 of the six native FFmpeg DLLs:
+  avcodec-63.dll: C762EA7A54E9A066578CDE0EE90F18AFE3475D1CA827B1C34D187BF588F4B341
+  avfilter-12.dll: C1D51E97303BC0EBA46F2D9929F5EE2619552D6A2B6D25F7099821BC94ED5176
+  avformat-63.dll: 7172FBC52447BD3FF12AE76F71FDD23A848316D9130F63A3843B64401AA43C74
+  avutil-61.dll: C5230EE2602733ABBA41BD7841027EC9CFA9F68BD3C69F4F1A54D77BF44DAE7D
+  swresample-7.dll: A60A13776E4BA1D9F21717491F907AF81831642CB3E88391219FFF0B25041877
+  swscale-10.dll: 6DA807E810DE3C9BCF3714D0ABAE3B2C4B26A365A68D65FC4B9A8A3E122F649C
 
 4. COMPLETE LICENSE TEXTS AND ORIGINAL NOTICES
 

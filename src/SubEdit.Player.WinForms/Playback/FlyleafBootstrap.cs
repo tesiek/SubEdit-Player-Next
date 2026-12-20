@@ -46,9 +46,11 @@ internal static class FlyleafBootstrap
                     AppContext.BaseDirectory,
                     "FFmpeg"),
                 FFmpegLoadProfile = LoadProfile.Filters,
-                UIRefresh = false
+                UIRefresh = false,
+                PluginsPath = null
             });
 
+            Engine.Plugins.LoadPlugin(typeof(SubEditTextSubtitleProvider).Assembly);
             _initialized = true;
             _ffmpegMainLoaded = true;
         }

@@ -70,7 +70,7 @@ internal static class PlaybackDiagnostics
     private static IReadOnlyList<DiagnosticLibrary> CaptureLoadedFfmpegVersions(bool includeFilters)
     {
         var libraries = new List<DiagnosticLibrary>();
-        try { libraries.Add(new("FFmpeg", av_version_info(), "runtime build")); }
+        try { libraries.Add(new("FFmpeg", av_version_info_str(), "runtime build")); }
         catch (Exception) { libraries.Add(new("FFmpeg", null)); }
         Add("avcodec", avcodec_version);
         Add("avformat", avformat_version);

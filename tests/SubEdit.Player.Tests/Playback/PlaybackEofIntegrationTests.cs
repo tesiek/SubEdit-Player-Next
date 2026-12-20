@@ -7,6 +7,7 @@ using SubEdit.Player.Core.Playback;
 using SubEdit.Player.WinForms;
 using SubEdit.Player.WinForms.Controls;
 using SubEdit.Player.WinForms.Playback;
+using SubEdit.Player.WinForms.Playback.MPV;
 using Xunit;
 
 namespace SubEdit.Player.Tests.Playback;
@@ -133,8 +134,10 @@ public sealed class PlaybackEofIntegrationTests
                     Assert.Equal(PlaybackState.Playing, engine.State);
                 }
 
-                Call(form, "SeekToSliderPosition", slider.Maximum, true);
-                Until(() => engine.State == PlaybackState.Ended && slider.Value == slider.Maximum, "Second EOF via seek bar");
+                slider.SimulateMouseDown(slider.Width - 1, slider.Height / 2);
+                Until(() => engine.State == PlaybackState.Ended && slider.Value == slider.Maximum,
+                    "Seekbar press reaches EOF before releasing the button");
+                slider.SimulateMouseUp(slider.Width - 1, slider.Height / 2);
                 Key(form, Keys.Alt | Keys.Left, repeated: false);
                 Until(() => engine.State == PlaybackState.Paused && engine.PositionMilliseconds < duration - 500 &&
                     slider.Value < slider.Maximum, "Successful backward seek leaves EOF");
@@ -361,6 +364,296 @@ public sealed class PlaybackEofIntegrationTests
             Assert.True(card.Width > at96.Width && card.Height > at96.Height);
             Assert.True(area.Contains(card.Bounds));
             Assert.Equal(6, above - card.Bottom);
+        });
+
+    [Theory]
+    [InlineData(VideoEngineKind.Flyleaf, false)]
+    [InlineData(VideoEngineKind.Flyleaf, true)]
+    [InlineData(VideoEngineKind.Mpv, false)]
+    public void CloseAndReopen_PreservesOverlayAndHostLifecycle(VideoEngineKind kind, bool fullscreen) =>
+        MpvEngineIntegrationTests.RunOnPersistentSta(() =>
+        {
+            var directory = Directory.CreateTempSubdirectory("subedit-close-reopen-");
+            try
+            {
+                var settings = new AppSettings();
+                settings.Window.EditorVisible = false;
+                settings.TimeDisplayMode = TimeDisplayMode.Elapsed;
+                settings.Playback.VideoEngine = kind;
+                settings.Playback.MpvOsdOverlayMode = MpvOsdOverlayMode.WinFormsLayered;
+                settings.Playback.VideoDecodingMode = VideoDecodingMode.Software;
+                settings.Volume = 0;
+                using var form = new Form1(settings, new PortableSettingsStore(directory.FullName),
+                    SubEdit.Player.WinForms.Program.CreateEngineFactory(settings));
+                form.Show();
+                var engine = Field<IPlaybackEngine>(form, "_playback");
+                var overlay = Field<VideoOverlayForm>(form, "_videoOverlay");
+                var host = Field<IVideoHost>(form, "_videoHost").HostControl;
+                var panel = Field<Panel>(form, "_videoPanel");
+
+                OpenFixture(form, engine);
+                if (fullscreen) Call(form, "ToggleFullScreen");
+                OpenFixture(form, engine, "eof-short-video.mp4");
+                Assert.True(host.Visible);
+                var hiddenBeforeClose = false;
+                host.VisibleChanged += (_, _) => hiddenBeforeClose |= !host.Visible && engine.IsMediaOpen;
+
+                Call(form, "CloseVideoFile");
+                Assert.False(engine.IsMediaOpen);
+                Assert.Equal(kind == VideoEngineKind.Flyleaf, hiddenBeforeClose);
+                Assert.Equal(kind != VideoEngineKind.Flyleaf, host.Visible);
+                Assert.True(panel.Visible);
+                Assert.Equal(fullscreen, Field<bool>(form, "_isFullScreen"));
+                Assert.True(overlay.Visible);
+                Assert.Equal("Plik wideo zamknięty", overlay.PlaybackText);
+                Until(() => overlay.OsdText == Form1.FormatTimeCounterText(TimeDisplayMode.Elapsed, 0, 0),
+                    "Elapsed counter after closing media");
+
+                foreach (var mode in new[] { TimeDisplayMode.Remaining, TimeDisplayMode.Hidden, TimeDisplayMode.Elapsed })
+                {
+                    Key(form, Keys.T, repeated: false);
+                    Assert.Equal(mode, settings.TimeDisplayMode);
+                    Assert.Equal(Form1.FormatTimeCounterText(mode, 0, 0), overlay.OsdText);
+                    if (mode != TimeDisplayMode.Hidden) Assert.True(overlay.Visible);
+                }
+
+                var missing = Path.Combine(directory.FullName, "missing.mkv");
+                var failed = (Task<bool>)Call(form, "LoadVideoFile", missing, null, null)!;
+                Until(() => failed.IsCompleted, "Failed open");
+                Assert.False(failed.GetAwaiter().GetResult());
+                Assert.Equal(kind != VideoEngineKind.Flyleaf, host.Visible);
+
+                OpenFixture(form, engine);
+                Assert.True(host.Visible);
+                Assert.Equal(fullscreen, Field<bool>(form, "_isFullScreen"));
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
+        });
+
+    [Theory]
+    [InlineData(VideoEngineKind.Flyleaf, false, false)]
+    [InlineData(VideoEngineKind.Mpv, false, false)]
+    [InlineData(VideoEngineKind.Flyleaf, true, false)]
+    [InlineData(VideoEngineKind.Mpv, true, false)]
+    [InlineData(VideoEngineKind.Flyleaf, false, true)]
+    [InlineData(VideoEngineKind.Mpv, false, true)]
+    [InlineData(VideoEngineKind.Flyleaf, true, true)]
+    [InlineData(VideoEngineKind.Mpv, true, true)]
+    public void SeekbarPress_SeeksWhileHeld_AndRapidDragSettlesAtRelease(
+        VideoEngineKind kind, bool paused, bool drag) =>
+        MpvEngineIntegrationTests.RunOnPersistentSta(() =>
+        {
+            FlyleafBootstrap.EnsureInitialized();
+            var directory = Directory.CreateTempSubdirectory("subedit-seek-press-");
+            try
+            {
+                var settings = new AppSettings();
+                settings.Window.EditorVisible = false;
+                settings.Playback.VideoEngine = kind;
+                settings.Playback.PauseWhileDraggingSeekBar = !drag;
+                settings.Playback.VideoDecodingMode = VideoDecodingMode.Software;
+                settings.Volume = 0;
+                using var form = new Form1(settings, new PortableSettingsStore(directory.FullName),
+                    SubEdit.Player.WinForms.Program.CreateEngineFactory(settings));
+                form.Show();
+                var engine = Field<IPlaybackEngine>(form, "_playback");
+                var slider = Field<ChapterSeekBar>(form, "_seekSlider");
+                OpenFixture(form, engine, "eof-short-video.mp4");
+                if (paused)
+                {
+                    Call(form, "TogglePlayback");
+                    Call(form, "ToggleFullScreen");
+                }
+
+                var expectedState = paused ? PlaybackState.Paused : PlaybackState.Playing;
+                Assert.Equal(expectedState, engine.State);
+                Until(() => slider.DurationMilliseconds > 3000 && slider.Width > 100, "Seekbar layout and duration");
+                var duration = slider.DurationMilliseconds;
+                int X(double ratio) => 9 + (int)Math.Round((slider.Width - 18) * ratio);
+                var y = slider.Height / 2;
+                var firstX = X(0.25);
+                var lastX = X(0.5);
+                var native = engine is MpvPlaybackEngine mpv
+                    ? (nint)typeof(MpvPlaybackEngine).GetField("_mpv", InstancePrivate)!.GetValue(mpv)!
+                    : nint.Zero;
+                long SettledPosition()
+                {
+                    if (native == nint.Zero)
+                        return engine.PositionMilliseconds;
+                    return MpvNative.TryGetPropertyFlag(native, "seeking", out var seeking) && !seeking &&
+                        MpvNative.TryGetPropertyDouble(native, "time-pos", out var position)
+                        ? (long)Math.Round(position * 1000)
+                        : -1;
+                }
+
+                slider.SimulateMouseDown(firstX, y);
+                var target = slider.GetIntendedPositionMilliseconds(duration)!.Value;
+                if (drag)
+                {
+                    // Submit later targets without pumping the UI between requests.
+                    slider.SimulateMouseMove(X(0.375), y);
+                    slider.SimulateDragSeekTimerTick();
+                    slider.SimulateMouseUp(lastX, y);
+                    target = (long)Math.Round(duration * ((lastX - 9d) / (slider.Width - 18)));
+                }
+
+                if (paused)
+                {
+                    Until(() => Math.Abs(SettledPosition() - target) <= 120, "Paused seek reaches the exact target");
+                    PumpFor(230);
+                    Assert.InRange(SettledPosition(), target - 120, target + 120);
+                }
+                else
+                {
+                    Until(() => SettledPosition() >= target + 120, "Playback continues past the seek target");
+                    Assert.InRange(SettledPosition(), target + 120, target + 650);
+                }
+                Assert.Equal(expectedState, engine.State);
+
+                if (!drag)
+                {
+                    Assert.Equal(SeekBarInteractionState.Pressed, slider.InteractionState);
+                    slider.SimulateMouseUp(firstX, y);
+                }
+                Assert.Equal(SeekBarInteractionState.Idle, slider.InteractionState);
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
+        });
+
+    [Theory]
+    [InlineData(VideoEngineKind.Flyleaf, "play-hold")]
+    [InlineData(VideoEngineKind.Mpv, "play-hold")]
+    [InlineData(VideoEngineKind.Flyleaf, "pause-resume")]
+    [InlineData(VideoEngineKind.Mpv, "pause-resume")]
+    [InlineData(VideoEngineKind.Flyleaf, "paused")]
+    [InlineData(VideoEngineKind.Mpv, "paused")]
+    [InlineData(VideoEngineKind.Flyleaf, "early-release")]
+    [InlineData(VideoEngineKind.Mpv, "early-release")]
+    [InlineData(VideoEngineKind.Flyleaf, "capture")]
+    [InlineData(VideoEngineKind.Mpv, "capture")]
+    [InlineData(VideoEngineKind.Flyleaf, "cancel")]
+    [InlineData(VideoEngineKind.Mpv, "cancel")]
+    [InlineData(VideoEngineKind.Flyleaf, "stop")]
+    [InlineData(VideoEngineKind.Mpv, "stop")]
+    [InlineData(VideoEngineKind.Flyleaf, "replace")]
+    [InlineData(VideoEngineKind.Mpv, "replace")]
+    [InlineData(VideoEngineKind.Flyleaf, "eof")]
+    [InlineData(VideoEngineKind.Mpv, "eof")]
+    public void SeekbarDrag_HonorsPlaybackModeAndCancelsStaleResume(VideoEngineKind kind, string scenario) =>
+        MpvEngineIntegrationTests.RunOnPersistentSta(() =>
+        {
+            FlyleafBootstrap.EnsureInitialized();
+            var directory = Directory.CreateTempSubdirectory("subedit-seek-drag-");
+            try
+            {
+                var settings = new AppSettings();
+                settings.Window.EditorVisible = false;
+                settings.Playback.VideoEngine = kind;
+                settings.Playback.PauseWhileDraggingSeekBar = scenario is not ("play-hold" or "early-release");
+                settings.Playback.VideoDecodingMode = VideoDecodingMode.Software;
+                settings.Volume = 0;
+                using var form = new Form1(settings, new PortableSettingsStore(directory.FullName),
+                    SubEdit.Player.WinForms.Program.CreateEngineFactory(settings));
+                form.Show();
+                var engine = Field<IPlaybackEngine>(form, "_playback");
+                var bar = Field<ChapterSeekBar>(form, "_seekSlider");
+                OpenFixture(form, engine, "eof-short-video.mp4");
+                if (scenario == "paused") Call(form, "TogglePlayback");
+                if (scenario is "pause-resume" or "capture") Call(form, "ToggleFullScreen");
+                Until(() => bar.DurationMilliseconds > 3000 && bar.Width > 100, "Seekbar layout");
+                var y = bar.Height / 2;
+                int X(double ratio) => 9 + (int)Math.Round((bar.Width - 18) * ratio);
+                bar.SimulateMouseDown(X(.05), y);
+                bar.SimulateMouseMove(X(.18), y);
+                var heldState = settings.Playback.PauseWhileDraggingSeekBar ? PlaybackState.Paused : PlaybackState.Playing;
+                Assert.Equal(heldState, engine.State);
+
+                if (scenario != "early-release") bar.SimulateDragSeekTimerTick();
+                if (scenario is "play-hold" or "pause-resume")
+                {
+                    PumpFor(2150);
+                    Assert.Equal(heldState, engine.State);
+                    Assert.True(bar.IsDragging);
+                }
+
+                if (scenario == "play-hold")
+                {
+                    var beforeRelease = engine.PositionMilliseconds;
+                    Assert.True(beforeRelease > 1500);
+                    bar.SimulateMouseUp(X(.18), y);
+                    PumpFor(180);
+                    Assert.Equal(PlaybackState.Playing, engine.State);
+                    Assert.True(engine.PositionMilliseconds >= beforeRelease);
+                    return;
+                }
+
+                if (scenario == "cancel")
+                {
+                    bar.CancelInteraction();
+                    bar.SimulateMouseUp(X(.5), y);
+                    PumpFor(250);
+                    Assert.Equal(PlaybackState.Paused, engine.State);
+                    Assert.InRange(engine.PositionMilliseconds, 0, 1000);
+                    return;
+                }
+
+                var finalX = scenario == "eof" ? bar.Width - 1
+                    : scenario == "pause-resume" ? X(.18) : X(.5);
+                bar.SimulateMouseMove(finalX, y);
+                var target = bar.GetIntendedPositionMilliseconds(bar.DurationMilliseconds)!.Value;
+                if (scenario == "capture")
+                    bar.SimulateCaptureLoss();
+                else
+                    bar.SimulateMouseUp(finalX, y);
+
+                if (scenario == "stop")
+                {
+                    Call(form, "StopPlayback");
+                    PumpFor(300);
+                    Assert.Equal(PlaybackState.Stopped, engine.State);
+                    Assert.Equal(0, engine.PositionMilliseconds);
+                    return;
+                }
+                if (scenario == "replace")
+                {
+                    var originalSession = engine.SessionId;
+                    OpenFixture(form, engine);
+                    Assert.NotEqual(originalSession, engine.SessionId);
+                    Call(form, "TogglePlayback");
+                    PumpFor(300);
+                    Assert.Equal(PlaybackState.Paused, engine.State);
+                    Assert.InRange(engine.PositionMilliseconds, 0, 950);
+                    return;
+                }
+                if (scenario == "eof")
+                {
+                    Until(() => engine.State == PlaybackState.Ended, "Seekbar reached EOF after paused drag");
+                    PumpFor(100);
+                    Assert.Equal(PlaybackState.Ended, engine.State);
+                    return;
+                }
+                if (scenario == "paused")
+                {
+                    PumpFor(350);
+                    Assert.Equal(PlaybackState.Paused, engine.State);
+                    Assert.InRange(engine.PositionMilliseconds, target - 130, target + 130);
+                    return;
+                }
+
+                Until(() => engine.State == PlaybackState.Playing && engine.PositionMilliseconds >= target + 100,
+                    "Playback advances from the final PRECISE position");
+                Assert.InRange(engine.PositionMilliseconds, target + 100, target + 700);
+            }
+            finally
+            {
+                directory.Delete(recursive: true);
+            }
         });
 
     private static bool IsAbove(IntPtr first, IntPtr second)

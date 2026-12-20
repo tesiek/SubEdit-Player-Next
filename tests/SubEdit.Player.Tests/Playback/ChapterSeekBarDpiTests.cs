@@ -60,6 +60,6 @@ public class ChapterSeekBarDpiTests
             bar.SimulateCaptureLoss();
             Assert.Equal(SeekBarInteractionState.Idle, bar.InteractionState);
         }
-        Assert.Equal(3, commits);
+        Assert.Equal(6, commits);
     });
 }

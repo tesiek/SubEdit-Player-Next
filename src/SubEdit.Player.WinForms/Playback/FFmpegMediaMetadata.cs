@@ -90,7 +90,7 @@ internal sealed class FFmpegMediaMetadata
 
         AVFormatContext* fmtCtx = null;
         AVDictionary* avopt = null;
-        AVIOInterruptCB_callback interrupt = _ => cancellationToken.IsCancellationRequested ? 1 : 0;
+        AVIOInterruptCB.Callback interrupt = _ => cancellationToken.IsCancellationRequested ? 1 : 0;
         try
         {
             fmtCtx = avformat_alloc_context();
@@ -103,11 +103,11 @@ internal sealed class FFmpegMediaMetadata
 
             if (IsMpegProgramStream(mediaPath))
             {
-                _ = av_dict_set(&avopt, "probesize", "10000000", 0);
-                _ = av_dict_set(&avopt, "analyzeduration", "15000000", 0);
+                _ = av_dict_set(ref avopt, "probesize", "10000000", 0);
+                _ = av_dict_set(ref avopt, "analyzeduration", "15000000", 0);
             }
 
-            int ret = avformat_open_input(&fmtCtx, mediaPath, null, &avopt);
+            int ret = avformat_open_input(ref fmtCtx, mediaPath, null, ref avopt);
             if (ret < 0 || fmtCtx == null)
             {
                 fmtCtx = null;
@@ -266,8 +266,8 @@ internal sealed class FFmpegMediaMetadata
         }
 
         var cp = st->codecpar;
-        var codec = avcodec_get_name(cp->codec_id);
-        var profile = cp->profile == AV_PROFILE_UNKNOWN ? null : avcodec_profile_name(cp->codec_id, cp->profile);
+        var codec = avcodec_get_name_str(cp->codec_id);
+        var profile = cp->profile == (int)Profiles.Unknown ? null : Marshal.PtrToStringUTF8((nint)avcodec_profile_name(cp->codec_id, cp->profile));
 
         return new RawStreamData(
             st,
@@ -327,7 +327,7 @@ internal sealed class FFmpegMediaMetadata
 
         var pixelFormat = (AVPixelFormat)cp->format;
         var descriptor = av_pix_fmt_desc_get(pixelFormat);
-        int? depth = descriptor != null && (descriptor->flags & PixFmtFlags.Hwaccel) == 0 && descriptor->nb_components > 0
+        int? depth = descriptor != null && (descriptor->flags & PixFmtFlags.HWACCEL) == 0 && descriptor->nb_components > 0
             ? descriptor->comp[0].depth
             : null;
         var fps = st->avg_frame_rate;
@@ -364,16 +364,16 @@ internal sealed class FFmpegMediaMetadata
             Positive(cp->height),
             fps.Num > 0 && fps.Den > 0 ? (double)fps.Num / fps.Den : null,
             LoadedMediaMetadata.StreamBitrate(cp->bit_rate, raw.Metadata, cp->bit_rate),
-            pixelFormat == AVPixelFormat.None ? null : av_get_pix_fmt_name(pixelFormat),
+            pixelFormat == AVPixelFormat.None ? null : Marshal.PtrToStringUTF8((nint)av_get_pix_fmt_name(pixelFormat)),
             depth,
-            cp->color_space == AVColorSpace.Unspecified ? null : av_color_space_name(cp->color_space),
-            cp->color_primaries == AVColorPrimaries.Unspecified ? null : av_color_primaries_name(cp->color_primaries),
-            cp->color_trc == AVColorTransferCharacteristic.Unspecified ? null : av_color_transfer_name(cp->color_trc),
-            cp->color_range == AVColorRange.Unspecified ? null : av_color_range_name(cp->color_range),
+            cp->color_space == AVColorSpace.Unspecified ? null : Marshal.PtrToStringUTF8((nint)av_color_space_name(cp->color_space)),
+            cp->color_primaries == AVColorPrimaries.Unspecified ? null : Marshal.PtrToStringUTF8((nint)av_color_primaries_name(cp->color_primaries)),
+            cp->color_trc == AVColorTransferCharacteristic.Unspecified ? null : Marshal.PtrToStringUTF8((nint)av_color_transfer_name(cp->color_trc)),
+            cp->color_range == AVColorRange.Unspecified ? null : Marshal.PtrToStringUTF8((nint)av_color_range_name(cp->color_range)),
             cp->color_trc switch
             {
-                AVColorTransferCharacteristic.Smpte2084 => "HDR (PQ)",
-                AVColorTransferCharacteristic.AribStdB67 => "HDR (HLG)",
+                AVColorTransferCharacteristic.SMPTE2084 => "HDR (PQ)",
+                AVColorTransferCharacteristic.ARIBStdB67 => "HDR (HLG)",
                 _ => null
             },
             MediaCodecDisplay.VideoLevel(raw.Codec, cp->level),

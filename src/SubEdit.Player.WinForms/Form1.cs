@@ -98,6 +98,7 @@ public partial class Form1 : Form
     private Keys _lastForwardSeekKey;
     private Keys _forwardSeekKeyAtEnd;
     private readonly RelativeSeekQueue _relativeSeekQueue = new();
+    private CancellationTokenSource? _seekBarResume;
     private readonly WheelSeekDeltaAccumulator _wheelSeekDeltaAccumulator = new();
     private long _lastPlaybackClockMilliseconds;
     private long _seekOsdOffsetMilliseconds;
@@ -300,20 +301,26 @@ public partial class Form1 : Form
         _seekSlider.WheelStep = AdjustSeek;
         _seekSlider.InteractionStarted += (_, _) =>
         {
+            CancelSeekBarResume();
             InvalidatePendingRelativeSeek();
             _pendingResumePosition = null;
             _pendingResumePrecise = false;
         };
+        _seekSlider.InteractionCancelled += (_, _) => CancelSeekBarResume();
+        _seekSlider.DragStarted += (_, _) => PauseForSeekBarDrag();
         _seekSlider.PreviewSeekRequested += (_, _) =>
         {
-            if (!_isStopped)
+            if (!_isStopped && SeekToSliderPosition(precise: false))
             {
-                SeekToSliderPosition(precise: false);
+                _seekSlider.MarkPreviewSeekDispatched();
             }
         };
         _seekSlider.SeekCommitted += (_, _) =>
         {
-            SeekToSliderPosition(precise: true);
+            if (_playback.State != PlaybackState.Playing || !_seekSlider.IsFinalTargetAlreadyPreviewed)
+            {
+                SeekToSliderPosition(precise: true);
+            }
         };
         _seekSlider.MouseEnter += (_, _) => ShowFullScreenControls();
         UpdateTransportButtons();
@@ -533,6 +540,11 @@ public partial class Form1 : Form
     {
         if (WindowState == FormWindowState.Minimized)
         {
+            if (_seekBarResume is not null && _settings.Playback.PauseOnMinimize)
+            {
+                _seekSlider.CancelInteraction();
+            }
+
             if (_settings.Playback.PauseOnMinimize && _playback.State == PlaybackState.Playing)
             {
                 _playback.Pause();
@@ -596,6 +608,11 @@ public partial class Form1 : Form
     private void OnApplicationEnterThreadModal(object? sender, EventArgs e)
     {
         _modalDialogDepth++;
+        if (_seekBarResume is not null && _settings.Playback.PauseWhenDialogDisplayed)
+        {
+            _seekSlider.CancelInteraction();
+        }
+
         if (_modalDialogDepth != 1 ||
             !_settings.Playback.PauseWhenDialogDisplayed ||
             _playback.State != PlaybackState.Playing)
@@ -882,7 +899,8 @@ public partial class Form1 : Form
             ? length - M2tsEndSeekMarginMilliseconds - 1
             : NormalizeManualSeekTarget(length, length);
 
-    private void SeekToPosition(long targetPosition, long length, bool forward = false, bool precise = false)
+    private bool SeekToPosition(long targetPosition, long length, bool forward = false, bool precise = false,
+        CancellationTokenSource? resumeAfterSeek = null)
     {
         if (length > 0 && targetPosition >= length && _playback.IsMediaOpen)
         {
@@ -891,7 +909,7 @@ public partial class Form1 : Form
                 var safePosition = GetSafeEndSeekPosition(length);
                 if (safePosition < 0)
                 {
-                    return;
+                    return false;
                 }
 
                 _isStopped = false;
@@ -899,18 +917,18 @@ public partial class Form1 : Form
                 _subtitleEditor.ReadOnly = false;
                 ClearSubtitleTraceSelection();
                 UpdateTransportButtons();
-                return;
+                return true;
             }
 
             if (_playback.State == PlaybackState.Ended)
             {
-                return;
+                return false;
             }
         }
 
         if (IsUnsafeManualSeekNearEnd(targetPosition, length))
         {
-            return;
+            return false;
         }
 
         targetPosition = NormalizeManualSeekTarget(targetPosition, length);
@@ -929,12 +947,23 @@ public partial class Form1 : Form
             {
                 _playback.Seek(targetPosition, forward);
             }
-            return;
+            return true;
         }
 
-        if (precise)
+        var accepted = true;
+        if (precise && resumeAfterSeek is not null && _playback is ISeekBarPlayback seekBarPlayback)
+        {
+            var session = _playback.SessionId;
+            seekBarPlayback.SeekPrecise(targetPosition, resumeAfterSeek.Token,
+                () => ResumeAfterSeekBarDrag(resumeAfterSeek, session));
+        }
+        else if (precise)
         {
             _playback.SeekPrecise(targetPosition);
+        }
+        else if (_playback is ISeekBarPlayback seekBarPreview)
+        {
+            accepted = seekBarPreview.TrySeek(targetPosition, forward);
         }
         else
         {
@@ -944,6 +973,8 @@ public partial class Form1 : Form
         {
             UpdateSeekPresentation(targetPosition, length);
         }
+
+        return accepted;
     }
 
     private bool CanUsePlayerOnlyShortcut() => _isFullScreen || _splitContainer.Panel2Collapsed;
@@ -1186,18 +1217,62 @@ public partial class Form1 : Form
         ApplyMovieZoom();
     }
 
-    private void SeekToSliderPosition(int? sliderValue = null, bool precise = false)
+    private void PauseForSeekBarDrag()
     {
-        var length = Math.Max(_playback.DurationMilliseconds, _lastKnownMediaLengthMilliseconds);
-        if (_updatingSeekSlider || length <= 0)
+        if (!_settings.Playback.PauseWhileDraggingSeekBar || _playback.State != PlaybackState.Playing ||
+            _playback is not ISeekBarPlayback)
         {
             return;
+        }
+
+        _seekBarResume = new CancellationTokenSource();
+        _playback.Pause();
+        UpdateTransportButtons();
+    }
+
+    private void CancelSeekBarResume()
+    {
+        var pending = _seekBarResume;
+        _seekBarResume = null;
+        pending?.Cancel();
+        pending?.Dispose();
+    }
+
+    private void ResumeAfterSeekBarDrag(CancellationTokenSource pending, long session)
+    {
+        if (!ReferenceEquals(_seekBarResume, pending))
+        {
+            return;
+        }
+
+        CancelSeekBarResume();
+        if (!_shutdownCleanupStarted && _playback.SessionId == session && _playback.IsMediaOpen &&
+            _playback.State == PlaybackState.Paused && !_isStopped)
+        {
+            _playback.Play();
+            UpdateTransportButtons();
+        }
+    }
+
+    private bool SeekToSliderPosition(int? sliderValue = null, bool precise = false)
+    {
+        var usePointerPosition = precise && sliderValue is null;
+        // Use the same duration snapshot as the hover card for the committed pointer position.
+        var length = usePointerPosition && _seekSlider.DurationMilliseconds > 0
+            ? _seekSlider.DurationMilliseconds
+            : Math.Max(_playback.DurationMilliseconds, _lastKnownMediaLengthMilliseconds);
+        if (_updatingSeekSlider || length <= 0)
+        {
+            if (precise) CancelSeekBarResume();
+            return false;
         }
 
         _pendingResumePosition = null;
         _pendingResumePrecise = false;
         var valueToUse = sliderValue ?? _seekSlider.IntendedValue ?? _seekSlider.Value;
-        var targetPosition = (long)Math.Round((valueToUse / (double)SeekSliderMaximum) * length);
+        var pointerPosition = usePointerPosition ? _seekSlider.GetIntendedPositionMilliseconds(length) : null;
+        var targetPosition = pointerPosition ??
+            (long)Math.Round((valueToUse / (double)SeekSliderMaximum) * length);
         if (targetPosition < length && IsUnsafeManualSeekNearEnd(targetPosition, length))
         {
             var currentPosition = _isStopped
@@ -1209,11 +1284,20 @@ public partial class Form1 : Form
                 _seekSlider.Minimum,
                 _seekSlider.Maximum);
             _updatingSeekSlider = false;
-            return;
+            if (precise) CancelSeekBarResume();
+            return false;
         }
 
-        SeekToPosition(targetPosition, length, precise: precise);
+        if (precise && targetPosition >= length)
+        {
+            // The end boundary retains its own transport policy.
+            CancelSeekBarResume();
+        }
+
+        var accepted = SeekToPosition(targetPosition, length, precise: precise,
+            resumeAfterSeek: precise ? _seekBarResume : null);
         PositionSubtitleTraceAfterTimeChange(targetPosition, playbackIsStarting: false);
+        return accepted;
     }
 
     private static bool EndsWithLineBreak(string text) =>
@@ -1243,7 +1327,7 @@ public partial class Form1 : Form
             return;
         }
 
-        _seekSlider.DurationMilliseconds = Math.Max(0, _playback.DurationMilliseconds);
+        _seekSlider.DurationMilliseconds = Math.Max(_playback.DurationMilliseconds, _lastKnownMediaLengthMilliseconds);
         var chapters = _playback.Chapters;
         _seekSlider.HoverChapters = chapters;
         _seekSlider.ChapterMarkers = chapters.Select(chapter => chapter.PositionMilliseconds).ToArray();
@@ -1286,6 +1370,7 @@ public partial class Form1 : Form
 
     private void ShowGoToVideoPositionDialog()
     {
+        _seekSlider.CancelInteraction();
         if (!_playback.IsMediaOpen)
         {
             return;
@@ -1376,6 +1461,7 @@ public partial class Form1 : Form
 
     private void Play()
     {
+        _seekSlider.CancelInteraction();
         if (_mediaOpenCancellation is not null)
         {
             return;
@@ -1419,6 +1505,7 @@ public partial class Form1 : Form
 
     private void Pause()
     {
+        _seekSlider.CancelInteraction();
         if (_playback.State == PlaybackState.Playing)
         {
             _playback.Pause();

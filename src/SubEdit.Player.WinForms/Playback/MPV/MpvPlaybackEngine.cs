@@ -17,6 +17,7 @@ internal sealed partial class MpvPlaybackEngine :
     IPlaybackEngine,
     IEmbeddedTextSubtitleSource,
     IPlaybackEngineCapabilities,
+    ISeekBarPlayback,
     INativeVideoOverlayRenderer,
     IVideoRenderingProfileControl,
     IAsyncMediaOpen
@@ -98,7 +99,8 @@ internal sealed partial class MpvPlaybackEngine :
     private bool _seekStarted;
     private SeekRequest? _queuedSeek;
     private SeekRequest? _activeSeek;
-    private readonly record struct SeekRequest(long Position, string Flags, bool ToEnd, bool NotifyEnd);
+    private readonly record struct SeekRequest(long Position, string Flags, bool ToEnd, bool NotifyEnd,
+        CancellationToken CancellationToken, Action? Completed);
     private readonly Queue<string> _deferredFrameSteps = new();
 
     public MpvPlaybackEngine(
@@ -643,38 +645,49 @@ internal sealed partial class MpvPlaybackEngine :
     public void Seek(long positionMilliseconds, bool forward = false) =>
         QueueSeek(positionMilliseconds, "absolute+keyframes");
 
+    public bool TrySeek(long positionMilliseconds, bool forward) =>
+        QueueSeek(positionMilliseconds, "absolute+keyframes");
+
     public void SeekPrecise(long positionMilliseconds) =>
         QueueSeek(positionMilliseconds, "absolute+exact");
+
+    public void SeekPrecise(long positionMilliseconds, CancellationToken cancellationToken, Action completed) =>
+        QueueSeek(positionMilliseconds, "absolute+exact", cancellationToken: cancellationToken, completed: completed);
 
     public void SeekToEnd(long safePositionMilliseconds) =>
         QueueSeek(safePositionMilliseconds, "absolute+exact", toEnd: true);
 
-    private void QueueSeek(long positionMilliseconds, string flags, bool toEnd = false)
+    private bool QueueSeek(long positionMilliseconds, string flags, bool toEnd = false,
+        CancellationToken cancellationToken = default, Action? completed = null)
     {
         lock (_syncLock)
         {
             ThrowIfDisposed();
-            if (_mediaPath is null || !_mpvInitialized)
+            if (_mediaPath is null || !_mpvInitialized || cancellationToken.IsCancellationRequested)
             {
-                return;
+                return false;
             }
 
             var seek = new SeekRequest(Math.Max(0, positionMilliseconds), flags, toEnd,
-                toEnd && _state == PlaybackState.Playing);
+                toEnd && _state == PlaybackState.Playing, cancellationToken, completed);
             if (toEnd)
             {
                 Pause();
             }
 
             _deferredFrameSteps.Clear();
-            if (_seekRequestId != 0)
+            if (_seekRequestId != 0 || (completed is not null && _seekWaitingForRestart))
             {
-                // Keep one command awaiting its reply and retain the newest time target.
+                // A seek with a completion callback must get its own PlaybackRestart.
                 _queuedSeek = seek;
             }
-            else if (!SendSeek(seek))
+            else
             {
-                return;
+                _queuedSeek = null;
+                if (!SendSeek(seek))
+                {
+                    return false;
+                }
             }
 
             if (_isStopped)
@@ -685,12 +698,19 @@ internal sealed partial class MpvPlaybackEngine :
             {
                 Volatile.Write(ref _positionMs, seek.Position);
             }
+
+            return true;
         }
     }
 
     // All pending transport state is owned by _syncLock.
     private bool SendSeek(SeekRequest seek)
     {
+        if (seek.CancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+
         var target = (seek.Position / 1000d).ToString("F3", CultureInfo.InvariantCulture);
         var id = ++_nextSeekRequestId;
         var error = MpvNative.CommandAsync(_mpv, id, "seek", target, seek.Flags);
@@ -722,11 +742,13 @@ internal sealed partial class MpvPlaybackEngine :
             Debug.WriteLine($"libmpv seek: {MpvNative.GetErrorString(error)}");
         }
 
-        var next = _queuedSeek;
-        _queuedSeek = null;
-        if (next is { } seek && SendSeek(seek))
+        if (_queuedSeek is { } seek && (seek.Completed is null || !_seekWaitingForRestart))
         {
-            return;
+            _queuedSeek = null;
+            if (SendSeek(seek))
+            {
+                return;
+            }
         }
 
         if (!_seekWaitingForRestart)
@@ -751,6 +773,27 @@ internal sealed partial class MpvPlaybackEngine :
         _seekStarted = false;
         var completed = _activeSeek;
         _activeSeek = null;
+        if (_queuedSeek is { } next)
+        {
+            _queuedSeek = null;
+            if (SendSeek(next))
+            {
+                return;
+            }
+        }
+
+        if (completed is { Completed: { } notify } finalSeek)
+        {
+            var session = SessionId;
+            PostToDispatcher(() =>
+            {
+                if (!_disposed && session == SessionId && !finalSeek.CancellationToken.IsCancellationRequested)
+                {
+                    notify();
+                }
+            });
+        }
+
         if (completed is { ToEnd: true } endSeek && _deferredFrameSteps.Count == 0)
         {
             SetState(PlaybackState.Ended);

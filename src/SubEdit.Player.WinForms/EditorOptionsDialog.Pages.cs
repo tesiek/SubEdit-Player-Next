@@ -63,8 +63,11 @@ internal sealed partial class EditorOptionsDialog
         var row=SettingsComposition.IndependentRows();seek.AddComposition(row);
         row.AddField("Przewinięcie do tyłu [sek.]:",Numeric("UserSeekBackwardSeconds",3,1,999));
         row.AddField("Przewinięcie do przodu [sek.]:",Numeric("UserSeekForwardSeconds",3,1,999));
-        Check(page.AddSection("Pasek przewijania"), "ShowSeekBarHoverPreview",
+        var seekBar = page.AddSection("Pasek przewijania");
+        Check(seekBar, "ShowSeekBarHoverPreview",
             "Wyświetlaj czas i rozdział po najechaniu na pasek przewijania", false);
+        Check(seekBar, "PauseWhileDraggingSeekBar",
+            "Wstrzymuj odtwarzanie podczas przeciągania paska przewijania", false);
         var pause=page.AddSection("Automatyczna pauza");
         Check(pause,"PauseOnMinimize","Wstrzymaj film, gdy okno aplikacji jest zminimalizowane",true);
         Check(pause,"PauseWhenDialogDisplayed","Wstrzymaj film, gdy wyświetlane jest okno dialogowe",false);

@@ -3,7 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\SubEdit.Player.Core\SubEdit.Player.Core.csproj" />
     <ProjectReference Include="..\SubEdit.Player.UI\SubEdit.Player.UI.csproj" />
-    <ProjectReference Include="..\..\third_party\FlyleafLib\FlyleafLib.csproj" />
+    <PackageReference Include="FlyleafLib" Version="3.12.8" />
     <ProjectReference Include="..\..\third_party\Scintilla.NET\Scintilla.NET\Scintilla.NET.csproj" />
   </ItemGroup>
 

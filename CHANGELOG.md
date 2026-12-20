@@ -4,6 +4,25 @@ Istotne zmiany w SubEdit-Player Next. Daty przy numerach wersji oznaczają daty 
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-20
+
+### Added
+
+- Dodano opcję wstrzymywania odtwarzania podczas przeciągania paska przewijania.
+
+### Changed
+
+- Zaktualizowano Scintilla z 5.6.9 do 5.7.0 oraz Lexilla z 5.5.5 do 5.6.0.
+- Zaktualizowano FlyleafLib z 3.11.8-subedit.e11 do 3.12.8, oficjalnej wersji bez lokalnych patchy.
+- Zaktualizowano natywne biblioteki FFmpeg z N-126175-g0056dd32fd-20260816 do N-129222-g53b08558ea-flyleaf.
+- Zastąpiono zarządzane wiązania Flyleaf.FFmpeg.Bindings 9.0.0 pakietem Flyleaf.FFmpeg.ABI 9.0.0.
+- Przewijanie do wskazanej pozycji rozpoczyna się natychmiast po wciśnięciu lewego przycisku myszy na pasku przewijania.
+
+### Fixed
+
+- Ujednolicono wyznaczanie dokładnej pozycji przewijania i czasu wyświetlanego w dymku paska.
+- Wyeliminowano cofanie odtwarzania po zwolnieniu przycisku myszy, gdy film jest odtwarzany, a ostatnia pozycja przeciągania została już obsłużona.
+
 ## [1.2.1] - 2026-12-13
 
 ### Added

@@ -115,9 +115,10 @@ public class SeekIntentArbitrationTests
         Assert.Null(pendingResumePosition);
         Assert.False(pendingResumePrecise);
 
-        // Mouse up commits the new user position
-        seekBar.SimulateMouseUp(100, 10);
         Assert.Equal(150_000L, lastCommittedPosition);
+        lastCommittedPosition = null;
+        seekBar.SimulateMouseUp(100, 10);
+        Assert.Null(lastCommittedPosition);
 
         // Simulating subsequent UI tick: since pendingResumePosition is null, stale resume is not applied
         Assert.Null(pendingResumePosition);

@@ -8,7 +8,7 @@ using FlyleafStatus = FlyleafLib.MediaPlayer.Status;
 
 namespace SubEdit.Player.WinForms.Playback;
 
-internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbeddedTextSubtitleSource, IPlaybackEngineCapabilities
+internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbeddedTextSubtitleSource, IPlaybackEngineCapabilities, ISeekBarPlayback
 {
     public bool RequiresM2tsNearEndSeekGuard => true;
 
@@ -47,18 +47,6 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
 
         uint framesDisplayed = _player.Video.FramesDisplayed;
         uint framesDropped = _player.Video.FramesDropped;
-        if (_player.IsPlaying && _player.Renderer?.SwapChain is not null)
-        {
-            try
-            {
-                (framesDisplayed, framesDropped) = _player.FramesDisplayedDropped();
-            }
-            catch
-            {
-                // SwapChain frame statistics can be transiently unavailable during resize.
-            }
-        }
-
         var bufferedTicks = _player.MainDemuxer?.BufferedDuration ?? _player.BufferedDuration;
         var deinterlaceField = _player.Video.IsOpened && _player.Renderer is not null
             ? _player.Renderer.FieldType.ToString()
@@ -80,18 +68,18 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
                     new("FullScreen", isFullScreen.ToString()),
                     new("Recording", _player.IsRecording.ToString()),
                     new("Reverse Playback", _player.ReversePlayback.ToString()),
-                    new("Deinterlace", _player.Config.Video.DeInterlace.ToString()),
+                    new("Deinterlace", _player.Renderer?.DeInterlace.ToString() ?? string.Empty),
                     new("Speed", $"x{_player.Speed:0.##}"),
-                    new("Pan Offsets", $"{_player.Config.Video.PanXOffset:0.##}|{_player.Config.Video.PanYOffset:0.##}"),
-                    new("Rotation", _player.Config.Video.Rotation.ToString()),
-                    new("Zoom", _player.Config.Video.Zoom.ToString())
+                    new("Pan Offsets", $"{_player.Renderer?.PanXOffset:0.##}|{_player.Renderer?.PanYOffset:0.##}"),
+                    new("Rotation", _player.Renderer?.Rotation.ToString() ?? string.Empty),
+                    new("Zoom", _player.Renderer?.Zoom.ToString() ?? string.Empty)
                 ]),
             AudioSection: new PlaybackDebugOverlaySection(
                 "Audio",
                 [
-                    new("Enabled", _player.Config.Audio.Enabled.ToString()),
+                    new("Enabled", _player.Audio.Enabled.ToString()),
                     new("Opened", _player.Audio.IsOpened.ToString()),
-                    new("Delay", $"{_player.Config.Audio.Delay / 10000} ms"),
+                    new("Delay", $"{_player.Audio.Delay / 10000} ms"),
                     new("Volume", $"{_player.Audio.Volume}%"),
                     new("Mute", _player.Audio.Mute.ToString()),
                     new("Device", _player.Audio.Device?.ToString() ?? string.Empty),
@@ -104,7 +92,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
             VideoSection: new PlaybackDebugOverlaySection(
                 "Video",
                 [
-                    new("Enabled", _player.Config.Video.Enabled.ToString()),
+                    new("Enabled", _player.Video.Enabled.ToString()),
                     new("Opened", _player.Video.IsOpened.ToString()),
                     new("Codec", _player.Video.Codec ?? string.Empty),
                     new("Size", $"{_player.Video.Width}x{_player.Video.Height}"),
@@ -115,15 +103,15 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
                     new("Total Frames", $"{_player.Video.FramesTotal:N0}"),
                     new("Deinterlace", deinterlaceField),
                     new("Super Resolution", (_player.Renderer?.SuperResolution ?? false).ToString()),
-                    new("Acceleration", _player.Video.VideoAcceleration.ToString()),
+                    new("Acceleration", _player.Video.HWAcceleration.ToString()),
                     new("Processor", _player.Renderer?.VideoProcessor.ToString() ?? string.Empty)
                 ]),
             SubtitlesSection: new PlaybackDebugOverlaySection(
                 "Subtitles",
                 [
-                    new("Enabled", _player.Config.Subtitles.Enabled.ToString()),
+                    new("Enabled", _player.Subtitles.Enabled.ToString()),
                     new("Opened", _player.Subtitles.IsOpened.ToString()),
-                    new("Delay", $"{_player.Config.Subtitles.Delay / 10000} ms"),
+                    new("Delay", $"{_player.Subtitles.Delay / 10000} ms"),
                     new("Codec", _player.Subtitles.Codec ?? string.Empty),
                     new("Subs Text", subsText)
                 ]),
@@ -142,11 +130,6 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
     private static string FormatDebugTimeSpan(long ticks) =>
         TimeSpan.FromTicks(Math.Max(0, ticks)).ToString(@"hh\:mm\:ss\.fff");
 
-    static FlyleafPlaybackEngine()
-    {
-        FixRendererSubtitleBlendState();
-    }
-
     private readonly Control? _dispatcher;
     private readonly FlyleafPlayer _player;
     private string? _mediaPath;
@@ -157,6 +140,11 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
     private bool _isActionInProgress;
     private bool _playPendingAfterEndedReset;
     private volatile EndSeek? _endSeek;
+    private readonly object _seekBarCompletionLock = new();
+    private SeekBarCompletion? _pendingSeekBarCompletion;
+    private SeekBarCompletion? _startedSeekBarCompletion;
+
+    private sealed record SeekBarCompletion(int Target, long SessionId, CancellationToken Token, Action Completed);
 
     private sealed record EndSeek(int Position, PlaybackState State, bool NotifyEnd);
     private int _volumePercent = 100;
@@ -177,33 +165,20 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         _dispatcher = dispatcher;
         _videoDecodingModeProvider = videoDecodingModeProvider ?? (() => VideoDecodingMode.Automatic);
         _player = new FlyleafPlayer();
-        _player.Config.Player.AutoPlay = false;
-        _player.Config.Player.Stats = true;
+        _player.Config.Playback.AutoPlay = false;
+        _player.Stats = true;
         _player.Config.Subtitles.SearchLocal = false;
         _player.Config.Subtitles.SearchOnline = false;
-        _player.Config.Subtitles.Parser = ParseEmbeddedSubtitle;
         _volumePercent = Math.Clamp(initialVolume, 0, 100);
         ApplyVolume();
 
         _player.PlaybackStopped += OnPlayerPlaybackStopped;
-        _player.SeekCompleted += OnPlayerSeekCompleted;
+        _player.SeekStarted += OnPlayerSeekStarted;
+        _player.SeekResultCompleted += OnPlayerSeekCompleted;
         _player.Subtitles.PropertyChanged += OnSubtitlesPropertyChanged;
     }
 
     internal FlyleafPlayer Player => _player;
-
-    private static void ParseEmbeddedSubtitle(SubtitlesFrame frame)
-    {
-        // FFmpeg delivers the ASS Text field after the eight packet fields.
-        var fields = frame.text.Split(',', 9);
-        if (fields.Length != 9)
-        {
-            ParseSubtitles.Parse(frame);
-            return;
-        }
-
-        frame.text = EmbeddedSubtitleMarkup.FromAssEvents(fields[8].Trim());
-    }
 
     public bool IsMediaOpen => _mediaPath is not null;
 
@@ -242,7 +217,6 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         }
     }
 
-    public SeekAccurateMode CurrentSeekAccurateMode => _player.SeekAccurateMode;
 
     public double? MediaFramesPerSecond
     {
@@ -312,7 +286,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
                 DisplayHeight: displayHeight,
                 VideoCodecName: codecName,
                 VideoFourCc: fourCc,
-                IsHardwareAccelerated: _player.Video.VideoAcceleration)
+                IsHardwareAccelerated: _player.Video.HWAcceleration)
             {
                 AviCodecId = GetAviCodecId(stream.Demuxer.Name, fourCc)
             };
@@ -415,7 +389,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         }
     }
 
-    public int? ActiveEmbeddedSubtitleTrackId => _tracksReady && _player.Config.Subtitles.Enabled && _player.Subtitles.StreamIndex >= 0
+    public int? ActiveEmbeddedSubtitleTrackId => _tracksReady && _player.Subtitles.Enabled && _player.Subtitles.StreamIndex >= 0
         ? _player.Subtitles.StreamIndex
         : null;
 
@@ -423,7 +397,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
     {
         get
         {
-            if (_mediaPath is null || !_tracksReady || !_player.Config.Subtitles.Enabled || _player.Subtitles.StreamIndex < 0)
+            if (_mediaPath is null || !_tracksReady || !_player.Subtitles.Enabled || _player.Subtitles.StreamIndex < 0)
             {
                 return null;
             }
@@ -547,10 +521,10 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
             var clpiPath = BluRayClipInfoReader.FindMatchingClpiPath(mediaPath);
             _clipInfoStreams = clpiPath != null ? BluRayClipInfoReader.ReadClipInfo(clpiPath) : null;
 
-            _player.Config.Subtitles.Enabled = true;
+            _player.Subtitles.Enabled = true;
 
             var decodingMode = _videoDecodingModeProvider();
-            _player.Config.Video.VideoAcceleration = decodingMode != VideoDecodingMode.Software;
+            _player.Config.Video.HWAcceleration = decodingMode != VideoDecodingMode.Software;
 
             ConfigureDemuxerProbing(mediaPath);
 
@@ -565,11 +539,6 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
 
             var newSessionId = Interlocked.Increment(ref _nextSessionId);
             Interlocked.Exchange(ref _currentSessionId, newSessionId);
-
-            var demuxerName = _player.VideoDemuxer?.Name ?? _player.AudioDemuxer?.Name;
-            var policy = SeekAccuratePolicySelector.Select(demuxerName);
-            _player.SeekAccurateMode = policy;
-            System.Diagnostics.Debug.WriteLine($"[Playback] Demuxer: '{demuxerName}', SeekAccuratePolicy: {policy}");
 
             ApplyVolume();
             _player.Speed = _speed;
@@ -613,7 +582,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
             _clipInfoStreams = null;
             _isStopped = true;
             _stoppedPosition = 0;
-            _player.CloseMedia();
+            _player.Stop();
             SetState(PlaybackState.Stopped);
             PostToDispatcher(() => EmbeddedSubtitleTextChanged?.Invoke(this, EventArgs.Empty));
         }
@@ -722,6 +691,13 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
     public void Seek(long positionMilliseconds, bool forward = false) =>
         SeekCore(positionMilliseconds, forward, precise: false);
 
+    public bool TrySeek(long positionMilliseconds, bool forward) =>
+        SeekCore(positionMilliseconds, forward, precise: false);
+
+    public void SeekPrecise(long positionMilliseconds, CancellationToken cancellationToken, Action completed) =>
+        SeekCore(positionMilliseconds, forward: false, precise: true,
+            completion: new SeekBarCompletion((int)Math.Max(0, positionMilliseconds), SessionId, cancellationToken, completed));
+
     public void SeekPrecise(long positionMilliseconds) =>
         SeekCore(positionMilliseconds, forward: false, precise: true);
 
@@ -740,14 +716,16 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         SeekCore(safePositionMilliseconds, forward: true, precise: true, toEnd: true);
     }
 
-    private void SeekCore(long positionMilliseconds, bool forward, bool precise, bool toEnd = false)
+    private bool SeekCore(long positionMilliseconds, bool forward, bool precise, bool toEnd = false,
+        SeekBarCompletion? completion = null)
     {
         ThrowIfDisposed();
-        if (_mediaPath is null)
+        if (_mediaPath is null || (completion is not null && completion.Token.IsCancellationRequested))
         {
-            return;
+            return false;
         }
 
+        Volatile.Write(ref _pendingSeekBarCompletion, null);
         _playPendingAfterEndedReset = false;
         var target = (int)Math.Max(0, positionMilliseconds);
         var notifyEnd = toEnd && _state == PlaybackState.Playing;
@@ -764,7 +742,17 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
             _stoppedPosition = target;
         }
 
-        if (precise)
+        if (completion is not null)
+        {
+            lock (_seekBarCompletionLock)
+            {
+                Volatile.Write(ref _pendingSeekBarCompletion, completion);
+                _player.SeekAccurate(target);
+                // Prioritize this queued exact seek over a FAST seek still running in pause.
+                _player.CommitSeek(target * TimeSpan.TicksPerMillisecond, alreadyRequested: true);
+            }
+        }
+        else if (precise)
         {
             _player.SeekAccurate(target);
         }
@@ -772,6 +760,8 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         {
             _player.Seek(target, forward);
         }
+
+        return _player.CanPlay;
     }
 
     public void StepFrameForward()
@@ -892,7 +882,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
 
         if (trackId is null)
         {
-            if (!_player.Config.Subtitles.Enabled || _player.Subtitles.StreamIndex < 0)
+            if (!_player.Subtitles.Enabled || _player.Subtitles.StreamIndex < 0)
             {
                 return true;
             }
@@ -900,7 +890,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
             _isActionInProgress = true;
             try
             {
-                _player.Config.Subtitles.Enabled = false;
+                _player.Subtitles.Enabled = false;
                 PostToDispatcher(() => EmbeddedSubtitleTextChanged?.Invoke(this, EventArgs.Empty));
                 return true;
             }
@@ -910,7 +900,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
             }
         }
 
-        if (_player.Config.Subtitles.Enabled && _player.Subtitles.StreamIndex == trackId.Value)
+        if (_player.Subtitles.Enabled && _player.Subtitles.StreamIndex == trackId.Value)
         {
             return true;
         }
@@ -924,7 +914,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         _isActionInProgress = true;
         try
         {
-            _player.Config.Subtitles.Enabled = true;
+            _player.Subtitles.Enabled = true;
             var openResult = _player.Open(stream);
             PostToDispatcher(() => EmbeddedSubtitleTextChanged?.Invoke(this, EventArgs.Empty));
             return openResult.Success;
@@ -973,7 +963,8 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         _clipInfoStreams = null;
         _player.PlaybackStopped -= OnPlayerPlaybackStopped;
         _endSeek = null;
-        _player.SeekCompleted -= OnPlayerSeekCompleted;
+        _player.SeekStarted -= OnPlayerSeekStarted;
+        _player.SeekResultCompleted -= OnPlayerSeekCompleted;
         _player.Subtitles.PropertyChanged -= OnSubtitlesPropertyChanged;
         _player.Dispose();
 
@@ -984,13 +975,37 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
         EmbeddedSubtitleTextChanged = null;
     }
 
-    private void OnPlayerSeekCompleted(object? sender, int e)
+    private void OnPlayerSeekStarted(object? sender, int position)
     {
-        if (_disposed || _mediaPath is null)
+        lock (_seekBarCompletionLock)
+        {
+            var pending = Volatile.Read(ref _pendingSeekBarCompletion);
+            _startedSeekBarCompletion = pending?.Target == position ? pending : null;
+        }
+    }
+
+    private void OnPlayerSeekCompleted(object? sender, FlyleafSeekResult result)
+    {
+        var completion = _startedSeekBarCompletion;
+        _startedSeekBarCompletion = null;
+        if (!result.Cancelled && completion is not null && completion.Target == result.Milliseconds &&
+            ReferenceEquals(Interlocked.CompareExchange(ref _pendingSeekBarCompletion, null, completion), completion))
+        {
+            PostToDispatcher(() =>
+            {
+                if (!_disposed && completion.SessionId == SessionId && !completion.Token.IsCancellationRequested)
+                {
+                    completion.Completed();
+                }
+            });
+        }
+
+        if (result.Cancelled || _disposed || _mediaPath is null)
         {
             return;
         }
 
+        var e = result.Milliseconds;
         var sessionId = SessionId;
         if (_endSeek is { } seek && (e == seek.Position || e < 0))
         {
@@ -1014,7 +1029,7 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
             return;
         }
 
-        if (!_playPendingAfterEndedReset)
+        if (!_playPendingAfterEndedReset || e > 0)
         {
             return;
         }
@@ -1401,34 +1416,5 @@ internal sealed partial class FlyleafPlaybackEngine : IPlaybackEngine, IEmbedded
     private void ThrowIfDisposed()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-    }
-
-    /// <summary>
-    /// Workaround dla FlyleafLib 3.11.3:
-    /// Domyślny stan mieszania napisów (Renderer.blendDesc) definiuje SourceBlendAlpha=Zero i DestinationBlendAlpha=Zero.
-    /// W rezultacie rasteryzacja bitmapowych napisów (np. PGS) zeruje kanał alfa w BackBufferze w obszarze napisu.
-    /// Ponieważ FlyleafHost pod WinForms używa DirectComposition (AlphaMode.Premultiplied), kompozytor DWM
-    /// traktuje ten obszar jako przezroczysty na tło okna WinForms, powodując białe prostokąty w trybie okienkowym.
-    /// Ustawienie DestinationBlendAlpha=Blend.One zachowuje nieprzezroczystość bufora wideo (Alpha=1.0)
-    /// i eliminuje białe prostokąty bez wpływu na jakość ani blending RGB grafiki PGS.
-    /// </summary>
-    private static void FixRendererSubtitleBlendState()
-    {
-        try
-        {
-            var rendererType = typeof(FlyleafPlayer).Assembly.GetType("FlyleafLib.MediaFramework.MediaRenderer.Renderer");
-            var blendDescField = rendererType?.GetField("blendDesc", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
-            if (blendDescField?.GetValue(null) is Vortice.Direct3D11.BlendDescription desc)
-            {
-                desc.RenderTarget[0].SourceBlendAlpha = Vortice.Direct3D11.Blend.Zero;
-                desc.RenderTarget[0].DestinationBlendAlpha = Vortice.Direct3D11.Blend.One;
-                blendDescField.SetValue(null, desc);
-            }
-        }
-        catch
-        {
-            // Fail-safe: jeśli w przyszłej wersji FlyleafLib pole zmieni nazwę, typ lub strukturę,
-            // nie rzucaj wyjątku i pozwól aplikacji działać normalnie.
-        }
     }
 }

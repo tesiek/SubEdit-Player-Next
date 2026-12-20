@@ -8,18 +8,25 @@
 
 ## Native Windows x64 Libraries
 
-The x64 Scintilla 5.6.9 and Lexilla 5.5.5 DLLs are the unmodified, signed
-binaries from [SciTE 5.6.9 for Windows x64](https://www.scintilla.org/wscite569.zip).
+Scintilla 5.7.0 and Lexilla 5.6.0 are the unmodified x64 DLLs from
+[SciTE 5.7.0 for Windows x64](https://www.scintilla.org/wscite570.zip).
+Both DLLs have valid Authenticode signatures from Neil Hodgson.
 
-- Scintilla source: [scintilla569.zip](https://www.scintilla.org/scintilla569.zip),
-  tag `rel-5-6-9`, revision `69bed9304d290ba16399e493ab6fe4b1a3fb4b5f`.
-- Lexilla source: [rel-5-5-5](https://github.com/ScintillaOrg/lexilla/tree/rel-5-5-5),
-  revision `e67537693bfb1ae4e6f643dcab725a38ffeac3e3`. Also included in
-  [scite569.zip](https://www.scintilla.org/scite569.zip).
+- Scintilla source: [scintilla570.zip](https://www.scintilla.org/scintilla570.zip).
+- Lexilla source: [rel-5-6-0](https://github.com/ScintillaOrg/lexilla/tree/rel-5-6-0),
+  revision `2f60db03e7b309121c45a2534aa60b49f925b304`. Also included in
+  [scite570.zip](https://www.scintilla.org/scite570.zip).
 
-Scintilla's `pixels` type is an integer on this release. The existing
-message IDs and Windows ABI remain compatible with the wrapper's generated
-API. The local UTF-8 patch and Authenticode checks continue to apply.
+| Artifact | SHA-256 |
+| --- | --- |
+| wscite570.zip | 2A3913B267D1B243715751FA25231BF0DC0CEE023823D12311358E08349133F9 |
+| Scintilla.dll | 5335D1343F73FBF0C70A84DA26DCEC8B4E88D17A5EF392E972A828232156D2FF |
+| Lexilla.dll | D95C70923D6AC9796642DA739CC0C468B9571FA2EF237B3BAEF0601D0C2D526A |
+
+The upstream releases require C++20 when compiling from source. Scintilla
+5.7.0 has the same message and event declarations in Scintilla.iface as
+5.6.9. The project keeps Scintilla.NET 7.0.0 and its local UTF-8 patch.
+
 
 ## Reason for Local Patch
 In upstream `Scintilla5.NET 7.0.0`, `LineCollection.cs` tracks line lengths using character counts deduced from `SCNotification` payload or incremental deltas.

@@ -6,6 +6,8 @@ internal interface IVideoHost : IDisposable
 
     Control HostControl { get; }
 
+    bool HideSurfaceOnMediaClose => false;
+
     void ApplyVerticalOffset(int elevation);
 
     void ApplyHorizontalOffset(int offset);

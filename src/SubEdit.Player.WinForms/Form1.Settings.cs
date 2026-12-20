@@ -60,6 +60,7 @@ public partial class Form1
         _settings.Playback.UserSeekBackwardSeconds = dialog.SelectedUserSeekBackwardSeconds;
         _settings.Playback.UserSeekForwardSeconds = dialog.SelectedUserSeekForwardSeconds;
         _settings.Playback.ShowSeekBarHoverPreview = dialog.SelectedShowSeekBarHoverPreview;
+        _settings.Playback.PauseWhileDraggingSeekBar = dialog.SelectedPauseWhileDraggingSeekBar;
         _seekSlider.ShowHoverPreview = _settings.Playback.ShowSeekBarHoverPreview;
         _settings.Playback.PauseOnMinimize = dialog.SelectedPauseOnMinimize;
         _settings.Playback.PauseWhenDialogDisplayed = dialog.SelectedPauseWhenDialogDisplayed;

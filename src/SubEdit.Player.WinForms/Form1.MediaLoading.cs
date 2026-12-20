@@ -264,6 +264,11 @@ public partial class Form1
             {
                 LoadSubtitleFile(preferredSubtitlePath, showErrors: false);
             }
+            if (_videoHost.HideSurfaceOnMediaClose)
+            {
+                _videoHost.HostControl.Show();
+            }
+
             StartOpenedVideo(requestedPosition, positionPassedToOpen: asyncOpen is not null);
             ApplyMovieTransformations();
             ApplyPlaybackSpeed();
@@ -377,7 +382,26 @@ public partial class Form1
         _pendingResumePosition = null;
         _pendingResumePrecise = false;
         _mediaOpenCancellation?.Cancel();
-        _playback.Close();
+        var surface = _videoHost.HostControl;
+        var hideSurface = _videoHost.HideSurfaceOnMediaClose && surface.Visible;
+        if (hideSurface)
+        {
+            // The time counter and OSD are owned by the form, outside the video surface.
+            surface.Hide();
+        }
+
+        try
+        {
+            _playback.Close();
+        }
+        catch
+        {
+            if (hideSurface && _playback.IsMediaOpen)
+            {
+                surface.Show();
+            }
+            throw;
+        }
         _audioTrackStatusText = string.Empty;
         _seekSlider.DurationMilliseconds = 0;
         _seekSlider.ChapterMarkers = Array.Empty<long>();

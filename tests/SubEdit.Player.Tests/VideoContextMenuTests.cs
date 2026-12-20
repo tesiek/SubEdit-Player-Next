@@ -712,6 +712,70 @@ public class VideoContextMenuTests
 
     private static ToolStripMenuItem CloseItem(TestFactory factory) => Assert.IsType<ToolStripMenuItem>(factory.Menu.Items[^1]);
 
+    [Theory]
+    [InlineData(1016, 273, false, "movie.mkv", "00:14:47  ·  Rozdzial", "SeekPrecise", 887760)]
+    [InlineData(820, 221, true, "movie.mkv", "00:14:47", "SeekPrecise", 887122)]
+    [InlineData(1416, 379, true, "movie.mkv", "00:14:48  ·  Rozdzial", "SeekPrecise", 888212)]
+    [InlineData(820, 0, false, "movie.mkv", "00:00:00", "SeekPrecise", 0)]
+    [InlineData(820, 819, false, "movie.mkv", "00:55:56  ·  Rozdzial", "SeekToEnd", 3355900)]
+    [InlineData(4018, 4008, false, "movie.m2ts", "00:55:55  ·  Rozdzial", null, 0)]
+    [InlineData(4018, 4009, false, "movie.m2ts", "00:55:56  ·  Rozdzial", "SeekToEnd", 3354999)]
+    public void SeekBarPreciseTarget_MatchesHoverTimeAndPreservesEndGuards(
+        int width, int x, bool drag, string path, string caption, string? method, long target)
+    {
+        WithForm((form, _, playback, _) =>
+        {
+            const long duration = 3356000;
+            playback.IsMediaOpen = true;
+            playback.DurationMilliseconds = duration;
+            typeof(Form1).GetField("_currentVideoPath", Hidden)!.SetValue(form, path);
+            form.Show();
+            typeof(Form1).GetField("_isStopped", Hidden)!.SetValue(form, false);
+            var bar = FormField<ChapterSeekBar>(form, "_seekSlider");
+            bar.Dock = DockStyle.None;
+            bar.Width = width;
+            bar.DurationMilliseconds = duration;
+            bar.HoverChapters = [new PlaybackChapter(0, "Rozdzial", 887500)];
+            bar.ShowHoverPreview = true;
+            var y = bar.Height / 2;
+
+            if (drag)
+            {
+                bar.SimulateMouseDown(9, y);
+                Assert.Equal(("SeekPrecise", 0L), Assert.Single(playback.SeekRequests));
+                playback.SeekRequests.Clear();
+                bar.SimulateMouseMove(width / 2, y);
+                bar.SimulateDragSeekTimerTick();
+                Assert.Equal(("Seek", duration / 2), Assert.Single(playback.SeekRequests));
+                playback.SeekRequests.Clear();
+                bar.SimulateMouseMove(x, y);
+            }
+            else
+            {
+                bar.SimulateMouseMove(x, y);
+                bar.SimulateMouseDown(x, y);
+            }
+
+            var card = Assert.IsType<SeekBarHoverCard>(typeof(ChapterSeekBar).GetField("_hoverCard", Hidden)!.GetValue(bar));
+            Assert.Equal(caption, typeof(SeekBarHoverCard).GetField("_caption", Hidden)!.GetValue(card));
+            if (drag)
+                bar.SimulateMouseUp(x, y);
+
+            if (method is null)
+                Assert.Empty(playback.SeekRequests);
+            else
+                Assert.Equal((method, target), Assert.Single(playback.SeekRequests));
+
+            if (!drag)
+            {
+                playback.SeekRequests.Clear();
+                bar.SimulateMouseUp(x, y);
+                Assert.Empty(playback.SeekRequests);
+            }
+            Assert.Null(bar.GetIntendedPositionMilliseconds(duration));
+        });
+    }
+
     private static void WithForm(Action<TestForm, TestFactory, TestPlayback, string> action)
     {
         Exception? failure = null;
@@ -764,13 +828,20 @@ public class VideoContextMenuTests
         public int DisposeCount;
         public bool Disposed => DisposeCount != 0;
         public bool IsMediaOpen;
+        public long DurationMilliseconds = 5000;
+        public List<(string Method, long Position)> SeekRequests { get; } = [];
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
             switch (method!.Name)
             {
                 case "Dispose": DisposeCount++; return null;
                 case "get_IsMediaOpen": return IsMediaOpen;
-                case "get_DurationMilliseconds": return 5000L;
+                case "get_DurationMilliseconds": return DurationMilliseconds;
+                case "Seek":
+                case "SeekPrecise":
+                case "SeekToEnd":
+                    SeekRequests.Add((method.Name, (long)args![0]!));
+                    return null;
                 case "get_AudioTracks": return Array.Empty<PlaybackAudioTrack>();
                 case "get_VideoTracks": return Array.Empty<PlaybackVideoTrack>();
                 case "get_EmbeddedSubtitleTracks": return Array.Empty<PlaybackSubtitleTrack>();

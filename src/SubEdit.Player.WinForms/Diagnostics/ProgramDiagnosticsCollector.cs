@@ -14,7 +14,7 @@ internal static class ProgramDiagnosticsCollector
     // Exact runtime dependencies, verified against the application's deps.json; no directory enumeration.
     internal static readonly string[] ManagedLibraries =
     [
-        "FlyleafLib", "Flyleaf.FFmpeg.Bindings", "Scintilla.NET", "Vortice.D3DCompiler", "Vortice.Direct3D11",
+        "FlyleafLib", "Flyleaf.FFmpeg.ABI", "Scintilla.NET", "Vortice.D3DCompiler", "Vortice.Direct3D11",
         "Vortice.DirectComposition", "Vortice.MediaFoundation", "Vortice.XAudio2", "Vortice.Mathematics",
         "Vortice.Direct2D1", "Vortice.DirectX", "Vortice.DXGI", "SharpGen.Runtime", "SharpGen.Runtime.COM"
     ];
@@ -51,7 +51,7 @@ internal static class ProgramDiagnosticsCollector
     {
         "libmpv-2.dll" => 0,
         "FlyleafLib" => 1,
-        "Flyleaf.FFmpeg.Bindings" => 2,
+        "Flyleaf.FFmpeg.ABI" => 2,
         _ when TryGetKnownFfmpegFile(name, out _, out _) => 3,
         "Scintilla.NET" => 4,
         "Scintilla.dll" => 5,

@@ -302,7 +302,7 @@ public class AbsoluteSeekPreciseRoutingTests
         Assert.Equal("Seek", harness.Playback.SeekLog[0].Method);
         Assert.Equal(50_000, harness.Playback.SeekLog[0].Position);
 
-        // Commit on mouse release (SeekCommitted) passes precise: true
+        // The initial press and final drag commit use the same PRECISE handler.
         harness.SeekToPosition(50_000, MediaLength, forward: false, precise: true);
         Assert.Equal(2, harness.Playback.SeekLog.Count);
         Assert.Equal("SeekPrecise", harness.Playback.SeekLog[1].Method);

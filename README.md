@@ -70,13 +70,11 @@ Rozwiązanie znajduje się w `SubEdit.Player.slnx`. Kod aplikacji jest napisany 
 
 ### Flyleaf / FFmpeg
 
-SubEdit-Player Next wykorzystuje bibliotekę **Flyleaf 3.11.8**, której autorem jest [SuRGeoNix](https://github.com/SuRGeoNix).
+SubEdit-Player Next wykorzystuje bibliotekę oficjalny pakiet NuGet **FlyleafLib 3.12.8** bez lokalnych patchy, której autorem jest [SuRGeoNix](https://github.com/SuRGeoNix).
 
-Dołączone natywne biblioteki **FFmpeg** pochodzą z gotowych plików binarnych udostępnionych przez SuRGeoNix w [oficjalnych wydaniach Flyleaf na GitHub](https://github.com/SuRGeoNix/Flyleaf/releases).
+Dołączone natywne biblioteki **FFmpeg N-129222-g53b08558ea-flyleaf** pochodzą z gotowych plików binarnych udostępnionych przez SuRGeoNix w [oficjalnych wydaniach Flyleaf na GitHub](https://github.com/SuRGeoNix/Flyleaf/releases).
 
 Biblioteki FFmpeg są wykorzystywane w oryginalnej postaci, **bez jakichkolwiek modyfikacji ani ponownej kompilacji**.
-
-W projekcie SubEdit-Player Next wprowadzono natomiast własne modyfikacje biblioteki **Flyleaf .NET**, opisane w pliku [`README_SUBEDIT_PATCH.md`](third_party/FlyleafLib/README_SUBEDIT_PATCH.md).
 
 ## Licencja i komponenty zewnętrzne
 
@@ -87,9 +85,9 @@ Komponenty zewnętrzne zachowują własne licencje:
 | Komponent | Licencja |
 |---|---|
 | libmpv v0.42.0 dla Windows x64 | LGPLv3 według klasyfikacji upstream dla gotowej binarki. Archiwum zawiera także tekst LGPL 2.1. |
-| FlyleafLib — lokalnie zmodyfikowany | [LGPL-3.0-or-later](third_party/FlyleafLib/LICENSE.txt) |
-| Flyleaf.FFmpeg.Bindings | LGPL-3.0-or-later, według metadanych używanego pakietu |
-| Dołączone biblioteki FFmpeg dla Flyleaf | GPL w wersji 3 lub nowszej, według informacji raportowanej przez biblioteki |
+| FlyleafLib 3.12.8 | LGPL-3.0-or-later |
+| Flyleaf.FFmpeg.ABI 9.0.0 | LGPL-3.0-or-later, według metadanych używanego pakietu |
+| Dołączone biblioteki FFmpeg dla Flyleaf | LGPL w wersji 3 lub nowszej, według informacji raportowanej przez biblioteki |
 | Scintilla.NET (Scintilla5.NET) — lokalnie zmodyfikowana warstwa .NET | [MIT](third_party/Scintilla.NET/LICENSE) |
 | Natywne Scintilla i Lexilla | [Licencja projektu Lexilla, Scintilla i SciTE](https://www.scintilla.org/License.txt) |
 

@@ -27,13 +27,13 @@ public class MediaCodecDisplayTests
     }
 
     [Theory]
-    [InlineData(AVCodecID.Eac3, AV_PROFILE_EAC3_DDP_ATMOS, AudioCodecVariant.Atmos)]
-    [InlineData(AVCodecID.Truehd, AV_PROFILE_TRUEHD_ATMOS, AudioCodecVariant.Atmos)]
-    [InlineData(AVCodecID.Dts, AV_PROFILE_DTS_HD_MA_X, AudioCodecVariant.DtsX)]
-    [InlineData(AVCodecID.Dts, AV_PROFILE_DTS_HD_MA, AudioCodecVariant.DtsHdMa)]
-    [InlineData(AVCodecID.Eac3, AV_PROFILE_UNKNOWN, AudioCodecVariant.None)]
+    [InlineData(AVCodecID.Eac3, (int)Profiles.Eac3DdpAtmos, AudioCodecVariant.Atmos)]
+    [InlineData(AVCodecID.Truehd, (int)Profiles.TruehdAtmos, AudioCodecVariant.Atmos)]
+    [InlineData(AVCodecID.Dts, (int)Profiles.DtsHdMaX, AudioCodecVariant.DtsX)]
+    [InlineData(AVCodecID.Dts, (int)Profiles.DtsHdMa, AudioCodecVariant.DtsHdMa)]
+    [InlineData(AVCodecID.Eac3, (int)Profiles.Unknown, AudioCodecVariant.None)]
     [InlineData(AVCodecID.Dts, 123456, AudioCodecVariant.None)]
-    [InlineData(AVCodecID.Aac, AV_PROFILE_EAC3_DDP_ATMOS, AudioCodecVariant.None)]
+    [InlineData(AVCodecID.Aac, (int)Profiles.Eac3DdpAtmos, AudioCodecVariant.None)]
     public void AdapterVariant_RequiresMatchingCodecAndExplicitProfile(AVCodecID codec, int profile, AudioCodecVariant expected)
         => Assert.Equal(expected, FlyleafAudioFormat.GetVariant(codec, profile));
 

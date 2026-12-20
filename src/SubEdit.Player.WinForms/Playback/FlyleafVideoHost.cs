@@ -40,6 +40,7 @@ internal sealed class FlyleafVideoHost : IVideoHost
         };
         _flyleafHost.Resize += OnFlyleafHostResize;
 
+        _container.ContextMenuStrip = _contextMenu;
         _container.Controls.Add(_flyleafHost);
         _flyleafHost.BringToFront();
     }
@@ -47,6 +48,8 @@ internal sealed class FlyleafVideoHost : IVideoHost
     public event EventHandler? VideoResized;
 
     public Control HostControl => _flyleafHost;
+
+    public bool HideSurfaceOnMediaClose => true;
 
     public void ApplyVerticalOffset(int elevation)
     {
@@ -96,12 +99,12 @@ internal sealed class FlyleafVideoHost : IVideoHost
 
     private void UpdatePanXOffset()
     {
-        if (_disposed || _flyleafHost.Player is not { } player)
+        if (_disposed || _flyleafHost.Player?.Renderer is not { } renderer)
         {
             return;
         }
 
-        var rendererWidth = player.Renderer?.ControlWidth ?? 0;
+        var rendererWidth = renderer.ControlWidth;
         if (rendererWidth <= 0)
         {
             rendererWidth = _flyleafHost.ClientSize.Width > 0
@@ -109,17 +112,17 @@ internal sealed class FlyleafVideoHost : IVideoHost
                 : _container.ClientSize.Width;
         }
 
-        player.Config.Video.PanXOffset = ConvertPixelPanToNormalizedOffset(_horizontalOffset, rendererWidth);
+        renderer.PanXOffset = ConvertPixelPanToNormalizedOffset(_horizontalOffset, rendererWidth);
     }
 
     private void UpdatePanYOffset()
     {
-        if (_disposed || _flyleafHost.Player is not { } player)
+        if (_disposed || _flyleafHost.Player?.Renderer is not { } renderer)
         {
             return;
         }
 
-        var rendererHeight = player.Renderer?.ControlHeight ?? 0;
+        var rendererHeight = renderer.ControlHeight;
         if (rendererHeight <= 0)
         {
             rendererHeight = _flyleafHost.ClientSize.Height > 0
@@ -127,17 +130,17 @@ internal sealed class FlyleafVideoHost : IVideoHost
                 : _container.ClientSize.Height;
         }
 
-        player.Config.Video.PanYOffset = ConvertPixelPanToNormalizedOffset(-_verticalElevation, rendererHeight);
+        renderer.PanYOffset = ConvertPixelPanToNormalizedOffset(-_verticalElevation, rendererHeight);
     }
 
     private void UpdateZoom()
     {
-        if (_disposed || _flyleafHost.Player is not { } player)
+        if (_disposed || _flyleafHost.Player?.Renderer is not { } renderer)
         {
             return;
         }
 
-        player.Config.Video.Zoom = _zoomPercent;
+        renderer.Zoom = _zoomPercent;
     }
 
     public void ShowContextMenuCentered()
@@ -147,9 +150,8 @@ internal sealed class FlyleafVideoHost : IVideoHost
             return;
         }
 
-        menu.Show(
-            _flyleafHost,
-            new Point(_flyleafHost.ClientSize.Width / 2, _flyleafHost.ClientSize.Height / 2));
+        Control target = _flyleafHost.Visible ? _flyleafHost : _container;
+        menu.Show(target, new Point(target.ClientSize.Width / 2, target.ClientSize.Height / 2));
     }
 
     public void Focus() => _flyleafHost.Focus();
@@ -202,17 +204,21 @@ internal sealed class FlyleafVideoHost : IVideoHost
             _fileDragDropHandler = null;
         }
 
-        if (_flyleafHost.Player is { } player)
+        if (_flyleafHost.Player?.Renderer is { } renderer)
         {
-            player.Config.Video.PanXOffset = 0;
-            player.Config.Video.PanYOffset = 0;
-            player.Config.Video.Zoom = 100;
+            renderer.PanXOffset = 0;
+            renderer.PanYOffset = 0;
+            renderer.Zoom = 100;
         }
 
         _flyleafHost.Player = null!;
         _flyleafHost.ContextMenuStrip = null;
         _container.Controls.Remove(_flyleafHost);
         _flyleafHost.Dispose();
+        if (_container.ContextMenuStrip == _contextMenu)
+        {
+            _container.ContextMenuStrip = null;
+        }
         _contextMenu.Dispose();
         VideoResized = null;
     }

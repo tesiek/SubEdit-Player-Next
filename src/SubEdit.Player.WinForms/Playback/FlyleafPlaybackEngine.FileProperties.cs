@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using Flyleaf.FFmpeg;
 using FlyleafLib.MediaFramework.MediaStream;
 using SubEdit.Player.Core.Playback;
@@ -61,8 +62,8 @@ internal sealed partial class FlyleafPlaybackEngine
     {
         var st = stream.AVStream;
         var cp = st->codecpar;
-        var profile = cp->profile == AV_PROFILE_UNKNOWN ? null : avcodec_profile_name(cp->codec_id, cp->profile);
-        return new FileStreamProperties(st->index, st->id, avcodec_get_name(cp->codec_id), profile,
+        var profile = cp->profile == (int)Profiles.Unknown ? null : Marshal.PtrToStringUTF8((nint)avcodec_profile_name(cp->codec_id, cp->profile));
+        return new FileStreamProperties(st->index, st->id, avcodec_get_name_str(cp->codec_id), profile,
             language ?? FormatLanguage(stream.Language, stream.Metadata), stream.Title,
             (st->disposition & DispositionFlags.Default) != 0, (st->disposition & DispositionFlags.Forced) != 0);
     }
@@ -87,7 +88,7 @@ internal sealed partial class FlyleafPlaybackEngine
         var cp = st->codecpar;
         var pixelFormat = (AVPixelFormat)cp->format;
         var descriptor = av_pix_fmt_desc_get(pixelFormat);
-        int? depth = descriptor != null && (descriptor->flags & PixFmtFlags.Hwaccel) == 0 && descriptor->nb_components > 0
+        int? depth = descriptor != null && (descriptor->flags & PixFmtFlags.HWACCEL) == 0 && descriptor->nb_components > 0
             ? descriptor->comp[0].depth : null;
         var fps = st->avg_frame_rate;
         if (fps.Num <= 0 || fps.Den <= 0) fps = cp->framerate;
@@ -101,15 +102,15 @@ internal sealed partial class FlyleafPlaybackEngine
         return new VideoStreamProperties(CaptureStreamProperties(stream), Positive(cp->width), Positive(cp->height),
             fps.Num > 0 && fps.Den > 0 ? (double)fps.Num / fps.Den : null,
             LoadedMediaMetadata.StreamBitrate(cp->bit_rate, stream.Metadata, stream.BitRate),
-            pixelFormat == AVPixelFormat.None ? null : av_get_pix_fmt_name(pixelFormat), depth,
-            cp->color_space == AVColorSpace.Unspecified ? null : av_color_space_name(cp->color_space),
-            cp->color_primaries == AVColorPrimaries.Unspecified ? null : av_color_primaries_name(cp->color_primaries),
-            cp->color_trc == AVColorTransferCharacteristic.Unspecified ? null : av_color_transfer_name(cp->color_trc),
-            cp->color_range == AVColorRange.Unspecified ? null : av_color_range_name(cp->color_range),
+            pixelFormat == AVPixelFormat.None ? null : Marshal.PtrToStringUTF8((nint)av_get_pix_fmt_name(pixelFormat)), depth,
+            cp->color_space == AVColorSpace.Unspecified ? null : Marshal.PtrToStringUTF8((nint)av_color_space_name(cp->color_space)),
+            cp->color_primaries == AVColorPrimaries.Unspecified ? null : Marshal.PtrToStringUTF8((nint)av_color_primaries_name(cp->color_primaries)),
+            cp->color_trc == AVColorTransferCharacteristic.Unspecified ? null : Marshal.PtrToStringUTF8((nint)av_color_transfer_name(cp->color_trc)),
+            cp->color_range == AVColorRange.Unspecified ? null : Marshal.PtrToStringUTF8((nint)av_color_range_name(cp->color_range)),
             cp->color_trc switch
             {
-                AVColorTransferCharacteristic.Smpte2084 => "HDR (PQ)",
-                AVColorTransferCharacteristic.AribStdB67 => "HDR (HLG)",
+                AVColorTransferCharacteristic.SMPTE2084 => "HDR (PQ)",
+                AVColorTransferCharacteristic.ARIBStdB67 => "HDR (HLG)",
                 // Unspecified or another transfer does not prove absence of HDR side data.
                 _ => null
             }, MediaCodecDisplay.VideoLevel(stream.Codec, cp->level), dar.Item1, dar.Item2,
@@ -177,17 +178,17 @@ internal static class FlyleafAudioFormat
 {
     public static AudioCodecVariant GetVariant(AVCodecID codec, int profile) => codec switch
     {
-        AVCodecID.Eac3 when profile == AV_PROFILE_EAC3_DDP_ATMOS => AudioCodecVariant.Atmos,
-        AVCodecID.Truehd when profile == AV_PROFILE_TRUEHD_ATMOS => AudioCodecVariant.Atmos,
+        AVCodecID.Eac3 when profile == (int)Profiles.Eac3DdpAtmos => AudioCodecVariant.Atmos,
+        AVCodecID.Truehd when profile == (int)Profiles.TruehdAtmos => AudioCodecVariant.Atmos,
         AVCodecID.Dts => profile switch
         {
-            AV_PROFILE_DTS_HD_HRA => AudioCodecVariant.DtsHdHra,
-            AV_PROFILE_DTS_HD_MA => AudioCodecVariant.DtsHdMa,
-            AV_PROFILE_DTS_HD_MA_X => AudioCodecVariant.DtsX,
-            AV_PROFILE_DTS_HD_MA_X_IMAX => AudioCodecVariant.DtsXImax,
-            AV_PROFILE_DTS_ES => AudioCodecVariant.DtsEs,
-            AV_PROFILE_DTS_96_24 => AudioCodecVariant.Dts96_24,
-            AV_PROFILE_DTS_EXPRESS => AudioCodecVariant.DtsExpress,
+            (int)Profiles.DtsHdHra => AudioCodecVariant.DtsHdHra,
+            (int)Profiles.DtsHdMa => AudioCodecVariant.DtsHdMa,
+            (int)Profiles.DtsHdMaX => AudioCodecVariant.DtsX,
+            (int)Profiles.DtsHdMaXImax => AudioCodecVariant.DtsXImax,
+            (int)Profiles.DtsEs => AudioCodecVariant.DtsEs,
+            (int)Profiles.Dts96_24 => AudioCodecVariant.Dts96_24,
+            (int)Profiles.DtsExpress => AudioCodecVariant.DtsExpress,
             _ => AudioCodecVariant.None
         },
         _ => AudioCodecVariant.None
